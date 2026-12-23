@@ -147,29 +147,54 @@ test('Wochenintervall, Datum, Fehler am Feld und erneutes Bearbeiten', async ({ 
   await expect(page.locator('.list-item')).toHaveCount(6);
 });
 
-test('Bestehender Datenbestand bleibt bei Versionswechsel verfügbar', async ({ page }) => {
+test('Bestehender Datenbestand bleibt bei stillem Versionswechsel verfügbar', async ({ page }) => {
   await expect(page.locator('#release-notes')).toBeHidden();
   await page.evaluate(async () => {
-    await HomeDB.settings.put({ key: 'lastAppVersion', value: '2.0.0' });
+    await HomeDB.settings.put({ key: 'lastAppVersion', value: '2.1.0' });
     const plan = await HomeDB.dailyPlans.get(todayKey());
     plan.tasks[0].status = 'done';
     plan.swapsRemaining = 1;
     await HomeDB.dailyPlans.put(plan);
     await HomeDB.settings.put({ key: 'theme', value: 'light' });
+    await HomeDB.settings.put({ key: 'swipeOnly', value: true });
     await HomeDB.dailyPlans.put({ ...plan, date: HomeRecurrence.addDaysKey(todayKey(), -1) });
   });
   await page.reload();
-  await expect(page.locator('#release-notes')).toBeVisible();
-  await expect(page.locator('#release-title')).toContainText(await page.evaluate(() => APP_VERSION));
-  await page.locator('#release-notes [data-close]').click();
-  await page.reload();
-  await page.waitForFunction(() => window.__appReady);
   await expect(page.locator('#release-notes')).toBeHidden();
   await expect(page.locator('#plan-progress')).toHaveText('1 von 3 erledigt');
   await expect(page.locator('#swap-label')).toHaveText('Tauschen (1)');
+  await expect(page.locator('.plan-actions')).toBeHidden();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
   expect(await page.evaluate(async () => (await HomeDB.dailyPlans.list()).length)).toBe(2);
   expect(await page.evaluate(() => $('#theme-toggle').checked)).toBe(false);
+  await page.reload();
+  await page.waitForFunction(() => window.__appReady);
+  await expect(page.locator('#release-notes')).toBeHidden();
+  await expect(page.locator('.plan-actions')).toBeHidden();
+});
+
+test('Tagesplan lässt sich auf reine Wischgesten umstellen', async ({ page }) => {
+  await expect(page.locator('.plan-actions')).toBeVisible();
+  await page.locator('#tab-settings').click();
+  await page.locator('label[for="swipe-only-toggle"]').click();
+  await expect(page.locator('#swipe-only-toggle')).toBeChecked();
+  await page.locator('#tab-plan').click();
+  await expect(page.locator('.plan-actions')).toBeHidden();
+  const rect = await page.locator('.stack-current').boundingBox();
+  await page.mouse.move(rect.x + 50, rect.y + 50);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + 190, rect.y + 50, { steps: 5 });
+  await page.mouse.up();
+  await expect(page.locator('#plan-progress')).toHaveText('1 von 3 erledigt');
+  await page.reload();
+  await page.waitForFunction(() => window.__appReady);
+  await expect(page.locator('.plan-actions')).toBeHidden();
+  await expect(page.locator('#plan-progress')).toHaveText('1 von 3 erledigt');
+  await page.locator('#tab-settings').click();
+  await expect(page.locator('#swipe-only-toggle')).toBeChecked();
+  await page.locator('label[for="swipe-only-toggle"]').click();
+  await page.locator('#tab-plan').click();
+  await expect(page.locator('.plan-actions')).toBeVisible();
 });
 
 test('Kleine Displays, lange Titel und eine abgebrochene Geste', async ({ page }) => {

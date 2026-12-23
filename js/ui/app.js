@@ -74,12 +74,20 @@ function setTheme(theme) {
     .trim();
 }
 
+let swipeOnly = false;
+function setSwipeOnly(value) {
+  swipeOnly = Boolean(value);
+  $('#swipe-only-toggle').checked = swipeOnly;
+  cardStackManager?.draw();
+}
 async function ensureDefaults() {
-  const [availability, theme] = await Promise.all([
+  const [availability, theme, swipeSetting] = await Promise.all([
     HomeDB.settings.get('availability'),
-    HomeDB.settings.get('theme')
+    HomeDB.settings.get('theme'),
+    HomeDB.settings.get('swipeOnly')
   ]);
   setTheme(theme?.value);
+  setSwipeOnly(swipeSetting?.value);
   if (availability) return;
   await HomeDB.transaction(['tasks', 'settings'], 'readwrite', async (store, read) => {
     const settings = store('settings');
@@ -160,7 +168,8 @@ async function renderPlan() {
   if (!cardStackManager) {
     cardStackManager = new CardStackManager('cards-container', {
       onSwap: (task) => apply(HomeScheduler.swapTask, task),
-      onComplete: (task) => apply(HomeScheduler.completeTask, task)
+      onComplete: (task) => apply(HomeScheduler.completeTask, task),
+      actionsHidden: () => swipeOnly
     });
   }
   planRevision = revision;
@@ -390,6 +399,16 @@ function initActions() {
     } catch {
       setTheme(value === 'light' ? 'dark' : 'light');
       showToast('Darstellung konnte nicht gespeichert werden.');
+    }
+  };
+  $('#swipe-only-toggle').onchange = async (event) => {
+    const value = event.target.checked;
+    setSwipeOnly(value);
+    try {
+      await HomeDB.settings.put({ key: 'swipeOnly', value });
+    } catch {
+      setSwipeOnly(!value);
+      showToast('Einstellung konnte nicht gespeichert werden.');
     }
   };
   $('#open-help').onclick = () => showSheet('#help-backdrop');

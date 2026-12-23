@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.2.0] - 2026-12-23
+
+### Erstellt
+- In den Einstellungen lässt sich der Tagesplan auf reine Wischgesten umstellen.
+
 ## [2.1.0] - 2026-12-23
 
 ### Erstellt

@@ -165,7 +165,7 @@ class CardStackManager {
     // Keep card nodes mounted so their perspective transitions can be interrupted.
     for (const node of previous.values()) if (!active.includes(node)) node.remove();
     for (const node of active) if (!node.isConnected) this.container.append(node);
-    $('.plan-actions').hidden = !current;
+    $('.plan-actions').hidden = !current || this.options.actionsHidden?.();
     $('#swap-task').disabled = !!this.swapError();
     $('#swap-label').textContent = this.swapError() || 'Tauschen (' + this.swapsRemaining + ')';
     $('#next-task').disabled = this.pending.length < 2;

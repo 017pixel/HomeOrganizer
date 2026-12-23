@@ -69,7 +69,11 @@
             <h3>Darstellung</h3>
             <div class="toggle-wrapper">
               <label for="theme-toggle">Dunkler Modus</label>
-              <input type="checkbox" id="theme-toggle" role="switch" />
+              <input type="checkbox" id="theme-toggle" class="switch" role="switch" />
+            </div>
+            <div class="toggle-wrapper">
+              <label for="swipe-only-toggle">Tagesplan nur wischen</label>
+              <input type="checkbox" id="swipe-only-toggle" class="switch" role="switch" />
             </div>
             <h3>Hilfe</h3>
             <div class="settings-actions">
@@ -284,7 +288,7 @@
           </div>
         </section>
       </dialog>
-      <dialog id="release-notes" data-version="2.1.0" aria-labelledby="release-title">
+      <dialog id="release-notes" aria-labelledby="release-title">
         <section>
           <h2 id="release-title">Neu in Version 2.1.0</h2>
           <p>Du kannst deine Karten jetzt auch per Taste wechseln, tauschen und abhaken.</p>
@@ -375,7 +379,7 @@
     <script defer src="js/ui/cardStack.js"></script>
     <script defer src="js/ui/listSwipe.js"></script>
     <script>
-      window.APP_VERSION = '2.1.0';
+      window.APP_VERSION = '2.2.0';
     </script>
     <script defer src="js/ui/dialogs.js"></script>
     <script defer src="js/ui/app.js"></script>

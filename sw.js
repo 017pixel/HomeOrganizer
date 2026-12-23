@@ -1,4 +1,4 @@
-const CACHE_NAME = 'homeorganizer-v14';
+const CACHE_NAME = 'homeorganizer-v15';
 const PRECACHE = [
   './index.html',
   './manifest.json',

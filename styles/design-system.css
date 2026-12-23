@@ -559,7 +559,7 @@ h1 {
   flex: 1;
   line-height: 48px;
 }
-#theme-toggle {
+.switch {
   appearance: none;
   display: grid;
   align-items: center;
@@ -568,8 +568,8 @@ h1 {
   width: 48px;
   height: 44px;
 }
-#theme-toggle::before,
-#theme-toggle::after {
+.switch::before,
+.switch::after {
   content: '';
   grid-area: 1/1;
   border-radius: var(--radius);
@@ -577,7 +577,7 @@ h1 {
   height: 28px;
   transition: background 200ms;
 }
-#theme-toggle::after {
+.switch::after {
   width: 20px;
   height: 20px;
   border-radius: var(--radius-sm);
@@ -585,10 +585,10 @@ h1 {
   background: var(--surface);
   transition: transform 220ms var(--ease);
 }
-#theme-toggle:checked::before {
+.switch:checked::before {
   background: var(--accent);
 }
-#theme-toggle:checked::after {
+.switch:checked::after {
   transform: translateX(20px);
 }
 .settings-version {

@@ -1,298 +1,392 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="de" data-theme="dark">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>HomeOrganizer</title>
-<link rel="manifest" href="manifest.json">
-<meta name="theme-color" content="#1a1a1a">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="apple-touch-icon" href="assets/icons/pwa/apple-touch-icon.png" sizes="180x180">
-<link rel="icon" href="assets/icons/pwa/icon-32.png" type="image/png" sizes="32x32">
-<link rel="stylesheet" href="styles/design-system.css">
-</head>
-<body>
-<div class="app">
-<nav class="navbar">
-<div class="navbar__logo">HomeOrganizer</div>
-</nav>
-<main class="app-main">
-<div class="container">
-<section class="daily-plan">
-<h2 class="section-title">Heutiger Plan <span class="plan-progress" id="plan-progress">0/3</span></h2>
-<div class="card-stack" id="card-stack">
-<div class="swipe-indicator swipe-left" id="swipe-left"><span class="swipe-label">NEU</span><span class="swipe-count" id="swipe-left-count">3</span></div>
-<div class="swipe-indicator swipe-right" id="swipe-right"><span class="swipe-icon">✓</span><span class="swipe-label">ERLEDIGT</span></div>
-<div class="swipe-indicator swipe-up" id="swipe-up"><span class="swipe-icon">↑</span><span class="swipe-label">Nächste</span></div>
-<div class="cards-container" id="cards-container">
-<div class="card stack-current" aria-hidden="true"><div class="card__difficulty card__difficulty--medium">…</div><div class="card-title">Lade…</div><div class="card-meta">Plan wird geladen</div></div>
-<div class="card stack-next" aria-hidden="true"><div class="card__difficulty card__difficulty--medium">…</div><div class="card-title">Lade…</div><div class="card-meta">Plan wird geladen</div></div>
-<div class="card stack-prev" aria-hidden="true"><div class="card__difficulty card__difficulty--medium">…</div><div class="card-title">Lade…</div><div class="card-meta">Plan wird geladen</div></div>
-</div>
-<div class="haptic-zone" id="haptic-zone"></div>
-</div>
-<div class="gesture-help" id="gesture-help" hidden>
-<div class="gesture-help__content">
-<h3>Willkommen bei Karteikarten!</h3>
-<ul>
-<li><span class="gesture gesture--right">→</span> Streichen für Erledigt</li>
-<li><span class="gesture gesture--left">←</span> Streichen für Neue Aufgabe</li>
-<li><span class="gesture gesture--up">↑</span> Hoch zur nächsten Karte</li>
-</ul>
-<button class="btn btn-primary" id="gesture-help-dismiss">Verstanden!</button>
-</div>
-</div>
-</section>
-<section class="tasks" hidden>
-  <h2 class="section-title">Aufgaben</h2>
-  <div id="tasks-container" class="list"></div>
-</section>
-<div id="fab-container" class="fab-container">
-  <button id="add-task" class="fab" aria-label="Aufgabe hinzufügen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 13H13v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg></button>
-</div>
-<section class="stats" hidden>
-<h2 class="section-title">Statistiken</h2>
-<div id="stats-container" class="cards"></div>
-</section>
-<section class="settings" hidden>
-<h2 class="section-title">Einstellungen</h2>
-<div class="toggle-wrapper">
-<span class="toggle-label">Dark Mode</span>
-<div class="toggle-control">
-<input type="checkbox" id="theme-toggle" class="toggle__input" aria-label="Theme umschalten">
-<label class="toggle" for="theme-toggle">
-<span class="toggle__slider" aria-hidden="true"></span>
-</label>
-</div>
-</div>
-<div class="settings-actions">
-<button type="button" id="open-help" class="btn btn-secondary">Wie geht das?</button>
-<button type="button" id="restart-tutorial" class="btn btn-secondary">Tutorial neu starten</button>
-<div class="settings-actions__row">
-<button type="button" id="export-data" class="btn btn-secondary">Export (JSON)</button>
-<button type="button" id="import-data" class="btn btn-secondary">Import (JSON)</button>
-<input type="file" id="import-file" accept="application/json" hidden>
-</div>
-<button type="button" id="danger-reset" class="btn btn-danger" style="margin-top:var(--space-md)">Daten vollständig zurücksetzen</button>
-<button type="button" id="repair-plan" class="btn btn-secondary" style="margin-top:var(--space-sm)">Plan reparieren</button>
-<div class="settings-version" id="settings-version"></div>
-</div>
-</section>
-<section class="week-overview" hidden>
-  <div class="week-nav">
-    <button class="btn-icon week-nav__btn" id="week-prev" aria-label="Vorherige Woche"><svg viewBox="0 0 24 24"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z"/></svg></button>
-    <div class="week-nav__label" id="week-nav-label">KW ? -- ?</div>
-    <button class="btn-icon week-nav__btn" id="week-next" aria-label="Nächste Woche"><svg viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></svg></button>
-  </div>
-  <div class="week-grid" id="week-grid"></div>
-</section>
-<div id="day-modal-backdrop" class="modal-backdrop" aria-hidden="true">
-  <div id="day-modal" class="modal" role="dialog" aria-modal="true" aria-hidden="true">
-    <div class="modal__header">
-      <div class="modal__title" id="day-modal-title"></div>
-      <button class="modal__close btn-icon" id="day-modal-close" aria-label="Schliessen"><svg viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg></button>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>HomeOrganizer</title>
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="HomeOrganizer" />
+    <link rel="preload" href="assets/fonts/dm-sans.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="manifest" href="manifest.json" />
+    <meta name="theme-color" content="#1a1a1a" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <link rel="apple-touch-icon" href="assets/icons/pwa/apple-touch-icon.png" sizes="180x180" />
+    <link rel="icon" href="assets/icons/pwa/icon-32.png" type="image/png" sizes="32x32" />
+    <link rel="stylesheet" href="styles/design-system.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="navbar">
+        <h1><img src="assets/icons/pwa/icon-32.png" width="32" height="32" alt="" />HomeOrganizer</h1>
+      </header>
+      <main class="app-main" id="main">
+        <div class="container">
+          <section class="daily-plan">
+            <h2 class="section-title">Heutiger Plan</h2>
+            <div id="plan-date" class="subtitle"></div>
+            <div class="card-stack" id="card-stack">
+              <div id="cards-container" aria-live="polite" aria-label="Tageskarten">
+                <div class="card stack-current skeleton" aria-label="Plan wird geladen"></div>
+              </div>
+              <div class="swipe-indicator" id="swipe-indicator" aria-hidden="true"></div>
+            </div>
+            <div class="plan-actions" hidden>
+              <button class="btn" id="swap-task">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16l-4-4M20 16H4l4 4" /></svg
+                ><span id="swap-label">Tauschen</span>
+              </button>
+              <button class="btn btn-primary" id="complete-task">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 12 5 5L20 6" /></svg>Erledigt
+              </button>
+              <button class="btn" id="next-task">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 7 7-7 7" /></svg>Nächste
+              </button>
+            </div>
+            <div class="plan-summary" hidden>
+              <div class="section-line">
+                <h3>Deine Aufgaben</h3>
+                <span id="plan-progress" aria-live="polite"></span>
+              </div>
+              <div id="plan-list"></div>
+            </div>
+          </section>
+          <section class="tasks" hidden>
+            <h2 class="section-title">Aufgaben</h2>
+            <div id="tasks-container" class="list"></div>
+          </section>
+          <div id="fab-container" class="fab-container">
+            <button id="add-task" class="btn btn-primary" aria-label="Aufgabe hinzufügen" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16" /></svg>Aufgabe
+              hinzufügen
+            </button>
+          </div>
+          <section class="stats" hidden>
+            <h2 class="section-title">Statistiken</h2>
+            <div id="stats-container" class="cards"></div>
+          </section>
+          <section class="settings" hidden>
+            <h2 class="section-title">Einstellungen</h2>
+            <h3>Darstellung</h3>
+            <div class="toggle-wrapper">
+              <label for="theme-toggle">Dunkler Modus</label>
+              <input type="checkbox" id="theme-toggle" role="switch" />
+            </div>
+            <h3>Hilfe</h3>
+            <div class="settings-actions">
+              <button id="open-help">Kurzanleitung</button>
+              <button id="restart-tutorial">Einführung wiederholen</button>
+            </div>
+            <h3>Daten</h3>
+            <div class="settings-actions">
+              <button id="export-data">Daten exportieren</button>
+              <button id="import-data">Daten importieren</button>
+              <input type="file" id="import-file" accept="application/json,.json" hidden />
+              <button id="repair-plan">Plan reparieren</button>
+              <button id="danger-reset" class="danger">Alle Daten zurücksetzen</button>
+            </div>
+            <div class="settings-version" id="settings-version"></div>
+          </section>
+          <section class="week-overview" hidden>
+            <h2 class="section-title">Wochenübersicht</h2>
+            <div class="week-nav">
+              <button class="btn-icon week-nav__btn" id="week-prev" aria-label="Drei Tage zurück">
+                <svg viewBox="0 0 24 24"><path d="M15.41 7.41L14 6l-6 6 6 6 1.41-1.41L10.83 12z" /></svg>
+              </button>
+              <div class="week-nav__label" id="week-nav-label" aria-live="polite"></div>
+              <button class="btn-icon week-nav__btn" id="week-next" aria-label="Drei Tage weiter">
+                <svg viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z" /></svg>
+              </button>
+            </div>
+            <div class="week-grid" id="week-grid"></div>
+          </section>
+        </div>
+      </main>
+      <dialog id="day-modal-backdrop" aria-labelledby="day-modal-title">
+        <section id="day-modal">
+          <h2 id="day-modal-title"></h2>
+          <div id="day-modal-body"></div>
+          <button class="btn" data-close>Schließen</button>
+        </section>
+      </dialog>
+      <dialog id="modal-backdrop" aria-labelledby="task-modal-title">
+        <section id="task-modal">
+          <h2 id="task-modal-title">Neue Aufgabe</h2>
+          <form id="task-form" novalidate>
+            <div class="modal__body">
+              <div class="input-group">
+                <label class="input-label" for="task-title">Titel</label>
+                <input
+                  id="task-title"
+                  class="input-field"
+                  type="text"
+                  placeholder="z. B. Pflanzen gießen"
+                  autocomplete="off"
+                />
+              </div>
+              <div class="input-group">
+                <label class="input-label" for="task-duration">Dauer</label>
+                <button type="button" class="choice" id="task-duration" aria-haspopup="dialog"></button>
+                <template id="task-duration-options">
+                  <button value="15">15 Minuten</button>
+                  <button value="30">30 Minuten</button>
+                  <button value="60">60 Minuten</button>
+                  <button value="120">120 Minuten</button>
+                </template>
+              </div>
+              <div class="input-group">
+                <label class="input-label" for="task-repeat">Wiederholung</label>
+                <button type="button" class="choice" id="task-repeat" aria-haspopup="dialog"></button>
+                <template id="task-repeat-options">
+                  <button value="none">Frei einteilbar</button>
+                  <button value="multi_week">Mehrmals pro Woche</button>
+                  <button value="weekly">Einmal pro Woche</button>
+                  <button value="biweekly">Alle 2 Wochen</button>
+                  <button value="monthly">Einmal pro Monat</button>
+                  <button value="quarterly">Einmal pro Quartal</button>
+                  <button value="halfyear">Einmal pro Halbjahr</button>
+                  <button value="yearly">Einmal pro Jahr</button>
+                  <button value="custom">Eigenes Intervall</button>
+                </template>
+              </div>
+              <div class="input-group" id="repeat-start-group" hidden>
+                <label class="input-label" for="task-start-date">Start</label>
+                <button type="button" id="task-start-date" class="choice" aria-haspopup="dialog"></button>
+              </div>
+              <div class="input-group" id="repeat-weekdays-group" hidden>
+                <label class="input-label" id="repeat-weekdays-label">Wochentage</label>
+                <div class="weekday-grid" role="group" aria-labelledby="repeat-weekdays-label">
+                  <button type="button" class="weekday-chip" data-dow="0" aria-pressed="false" title="Montag">
+                    Mo
+                  </button>
+                  <button
+                    type="button"
+                    class="weekday-chip"
+                    data-dow="1"
+                    aria-pressed="false"
+                    title="Dienstag"
+                  >
+                    Di
+                  </button>
+                  <button
+                    type="button"
+                    class="weekday-chip"
+                    data-dow="2"
+                    aria-pressed="false"
+                    title="Mittwoch"
+                  >
+                    Mi
+                  </button>
+                  <button
+                    type="button"
+                    class="weekday-chip"
+                    data-dow="3"
+                    aria-pressed="false"
+                    title="Donnerstag"
+                  >
+                    Do
+                  </button>
+                  <button
+                    type="button"
+                    class="weekday-chip"
+                    data-dow="4"
+                    aria-pressed="false"
+                    title="Freitag"
+                  >
+                    Fr
+                  </button>
+                  <button
+                    type="button"
+                    class="weekday-chip"
+                    data-dow="5"
+                    aria-pressed="false"
+                    title="Samstag"
+                  >
+                    Sa
+                  </button>
+                  <button
+                    type="button"
+                    class="weekday-chip"
+                    data-dow="6"
+                    aria-pressed="false"
+                    title="Sonntag"
+                  >
+                    So
+                  </button>
+                </div>
+                <div class="field-help" id="repeat-weekdays-help">Wähle mindestens zwei Tage.</div>
+              </div>
+              <div class="input-group" id="repeat-monthday-group" hidden>
+                <label class="input-label" for="task-monthday">Tag im Monat (1–28)</label>
+                <input
+                  id="task-monthday"
+                  class="input-field"
+                  type="text"
+                  inputmode="numeric"
+                  min="1"
+                  max="28"
+                  step="1"
+                  placeholder="z. B. 15"
+                  autocomplete="off"
+                  aria-describedby="repeat-monthday-help"
+                />
+                <div class="field-help" id="repeat-monthday-help">Diese Tage gibt es in jedem Monat.</div>
+              </div>
+              <div class="input-group" id="repeat-custom-group" hidden>
+                <label class="input-label" for="task-custom-unit">Eigenes Intervall</label>
+                <div class="inline-row">
+                  <input
+                    id="task-custom-every"
+                    class="input-field"
+                    type="text"
+                    inputmode="numeric"
+                    min="1"
+                    max="365"
+                    step="1"
+                    placeholder="z. B. 10"
+                    autocomplete="off"
+                    aria-label="Intervall"
+                  />
+                  <button type="button" class="choice" id="task-custom-unit" aria-haspopup="dialog"></button>
+                  <template id="task-custom-unit-options">
+                    <button value="day">Tage</button>
+                    <button value="week">Wochen</button>
+                    <button value="month">Monate</button>
+                  </template>
+                </div>
+              </div>
+              <div class="input-group" id="repeat-preview-group" hidden>
+                <label class="input-label">Nächster Termin</label>
+                <div id="repeat-preview" class="field-preview" aria-live="polite">—</div>
+              </div>
+            </div>
+            <button type="button" class="danger" id="task-delete" hidden>Aufgabe löschen</button>
+            <div class="modal__footer">
+              <button type="button" id="task-cancel" class="btn" data-close>Abbrechen</button>
+              <button type="submit" class="btn btn-primary">Speichern</button>
+            </div>
+          </form>
+        </section>
+      </dialog>
+      <dialog id="choice-dialog" aria-labelledby="choice-title">
+        <section>
+          <h2 id="choice-title"></h2>
+          <div id="choices"></div>
+          <button class="btn" data-close>Abbrechen</button>
+        </section>
+      </dialog>
+      <dialog id="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+        <section>
+          <h2 id="confirm-title"></h2>
+          <p id="confirm-message"></p>
+          <div class="modal__footer">
+            <button class="btn" data-close>Abbrechen</button>
+            <button class="btn" id="confirm-action"></button>
+          </div>
+        </section>
+      </dialog>
+      <dialog id="release-notes" data-version="2.1.0" aria-labelledby="release-title">
+        <section>
+          <h2 id="release-title">Neu in Version 2.1.0</h2>
+          <p>Du kannst deine Karten jetzt auch per Taste wechseln, tauschen und abhaken.</p>
+          <p>Feste Termine haben Vorrang. Bei gleich häufigen Aufgaben zählt, wie viel Zeit dir bleibt.</p>
+          <p>Deine erledigten Aufgaben bleiben beim Neuplanen erhalten.</p>
+          <button type="button" class="btn btn-primary" data-close>Weiter</button>
+        </section>
+      </dialog>
+      <dialog id="help-backdrop" aria-labelledby="help-title">
+        <section id="help-sheet">
+          <h2 id="help-title">Kurzanleitung</h2>
+          <dl class="gestures">
+            <div><dt>→ Nach rechts</dt><dd>Erledigt</dd></div>
+            <div><dt>↑ Nach oben</dt><dd>Nächste Karte</dd></div>
+            <div><dt>← Nach links</dt><dd>Tauschen</dd></div>
+          </dl>
+          <p>Du kannst täglich drei freie Aufgaben tauschen. Feste Termine bleiben im Plan.</p>
+          <h3>Bearbeiten und löschen</h3>
+          <p>Tippe in der Liste auf eine Aufgabe.</p>
+          <h3>Deine Serie</h3>
+          <p>Hake jeden Tag alle drei Aufgaben ab.</p>
+          <h3>Daten sichern</h3>
+          <p>Exportiere deine Daten vor dem Gerätewechsel. Ein Import ersetzt alle lokalen Daten.</p>
+          <button class="btn" data-close>Schließen</button>
+        </section>
+      </dialog>
+      <dialog id="tutorial-backdrop" aria-labelledby="tutorial-title">
+        <section id="tutorial">
+          <div class="tutorial__top">
+            <span id="tutorial-count"></span>
+            <button id="tutorial-skip" data-close>Überspringen</button>
+          </div>
+          <div class="tutorial__viewport">
+            <div class="tutorial__slides" id="tutorial-slides">
+              <div class="tutorial__slide">
+                <img src="assets/icons/pwa/icon-192.png" width="112" height="112" alt="" />
+                <h2 id="tutorial-title" tabindex="-1">Dein täglicher Plan</h2>
+                <p>Bis zu drei Aufgaben pro Tag. Feste Termine zuerst.</p>
+              </div>
+              <div class="tutorial__slide">
+                <div class="directions" aria-hidden="true">
+                  <span>←<small>Tauschen</small></span
+                  ><span>↑<small>Nächste</small></span
+                  ><span>→<small>Erledigt</small></span>
+                </div>
+                <h2 id="tutorial-swipe">Wischen oder tippen</h2>
+                <p>
+                  Du kannst drei freie Aufgaben pro Tag tauschen.
+                </p>
+              </div>
+              <div class="tutorial__slide">
+                <div class="directions" aria-hidden="true"><span>✓</span><span>✓</span><span>✓</span></div>
+                <h2 id="tutorial-series">Starte deine Serie</h2>
+                <p>Jeder Tag mit drei erledigten Aufgaben zählt.</p>
+              </div>
+            </div>
+          </div>
+          <div class="modal__footer">
+            <button id="tutorial-back" class="btn">Zurück</button>
+            <button id="tutorial-next" class="btn btn-primary">Weiter</button>
+          </div>
+        </section>
+      </dialog>
+      <nav class="tabbar" aria-label="Hauptnavigation">
+        <button class="tab active" data-tab="plan" aria-label="Plan">
+          <svg aria-hidden="true"><use href="assets/icons/symbols.svg#style" /></svg>
+        </button>
+        <button class="tab" data-tab="tasks" aria-label="Aufgaben">
+          <svg aria-hidden="true"><use href="assets/icons/symbols.svg#checklist" /></svg>
+        </button>
+        <button class="tab" data-tab="week" aria-label="Wochenübersicht">
+          <svg aria-hidden="true"><use href="assets/icons/symbols.svg#calendar_month" /></svg>
+        </button>
+        <button class="tab" data-tab="stats" aria-label="Statistiken">
+          <svg aria-hidden="true"><use href="assets/icons/symbols.svg#bar_chart" /></svg>
+        </button>
+        <button class="tab" data-tab="settings" aria-label="Einstellungen">
+          <svg aria-hidden="true"><use href="assets/icons/symbols.svg#settings" /></svg>
+        </button>
+      </nav>
     </div>
-    <div class="modal__body" id="day-modal-body"></div>
-  </div>
-</div>
-</div>
-</main>
-<div id="modal-backdrop" class="modal-backdrop" aria-hidden="true">
-<div id="task-modal" class="modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="task-modal-title">
-<div class="modal__header">
-<div id="task-modal-title" class="modal__title">Neue Aufgabe</div>
-</div>
-<form id="task-form">
-<div class="modal__body">
-<div class="input-group">
-<label class="input-label" for="task-title">Titel</label>
-<input id="task-title" class="input-field" type="text" placeholder="Titel" autocomplete="off">
-</div>
-<div class="input-group">
-<label class="input-label" for="task-duration">Dauer</label>
-<select id="task-duration" class="select" required>
-<option value="15">15 Minuten</option>
-<option value="30">30 Minuten</option>
-<option value="60">60 Minuten</option>
-<option value="120">120 Minuten</option>
-</select>
-</div>
-<div class="input-group">
-<label class="input-label" for="task-repeat">Wiederholung</label>
-<select id="task-repeat" class="select" aria-describedby="task-repeat-help" required>
-<option value="none">Zufällig</option>
-<option value="multi_week">Mehrmals pro Woche</option>
-<option value="weekly">Einmal pro Woche</option>
-<option value="biweekly">Alle 2 Wochen</option>
-<option value="monthly">Einmal pro Monat</option>
-<option value="quarterly">Einmal pro Quartal</option>
-<option value="halfyear">Einmal pro Halbjahr</option>
-<option value="yearly">Einmal pro Jahr</option>
-<option value="custom">Custom-Intervall</option>
-</select>
-<div class="field-help" id="task-repeat-help">Feste Aufgaben werden im Tagesplan priorisiert und können nicht getauscht werden.</div>
-</div>
-<div class="input-group" id="repeat-start-group" hidden>
-<label class="input-label" for="task-start-date">Start</label>
-<input id="task-start-date" class="input-field" type="date" autocomplete="off" aria-describedby="task-start-help">
-<div class="field-help" id="task-start-help">Festgelegte Aufgaben werden im Tagesplan (max. 3/Tag) priorisiert.</div>
-</div>
-<div class="input-group" id="repeat-weekdays-group" hidden>
-<label class="input-label" id="repeat-weekdays-label">Wochentage</label>
-<div class="weekday-grid" role="group" aria-labelledby="repeat-weekdays-label">
-<button type="button" class="weekday-chip" data-dow="0" aria-pressed="false" title="Montag">Mo</button>
-<button type="button" class="weekday-chip" data-dow="1" aria-pressed="false" title="Dienstag">Di</button>
-<button type="button" class="weekday-chip" data-dow="2" aria-pressed="false" title="Mittwoch">Mi</button>
-<button type="button" class="weekday-chip" data-dow="3" aria-pressed="false" title="Donnerstag">Do</button>
-<button type="button" class="weekday-chip" data-dow="4" aria-pressed="false" title="Freitag">Fr</button>
-<button type="button" class="weekday-chip" data-dow="5" aria-pressed="false" title="Samstag">Sa</button>
-<button type="button" class="weekday-chip" data-dow="6" aria-pressed="false" title="Sonntag">So</button>
-</div>
-<div class="field-help" id="repeat-weekdays-help">Für „Einmal pro Woche“ genau einen Tag wählen, für „Mehrmals“ mehrere.</div>
-</div>
-<div class="input-group" id="repeat-monthday-group" hidden>
-<label class="input-label" for="task-monthday">Tag im Monat (1–28)</label>
-<input id="task-monthday" class="input-field" type="number" min="1" max="28" step="1" placeholder="z.B. 15" autocomplete="off" aria-describedby="repeat-monthday-help">
-<div class="field-help" id="repeat-monthday-help">1–28 verhindert ungültige Termine in kurzen Monaten.</div>
-</div>
-<div class="input-group" id="repeat-custom-group" hidden>
-<label class="input-label" for="task-custom-unit">Custom-Intervall</label>
-<div class="inline-row">
-<input id="task-custom-every" class="input-field" type="number" min="1" max="365" step="1" placeholder="z.B. 10" autocomplete="off" aria-label="Intervall">
-<select id="task-custom-unit" class="select" aria-label="Einheit">
-<option value="day">Tage</option>
-<option value="week">Wochen</option>
-<option value="month">Monate</option>
-</select>
-</div>
-<div class="field-help" id="repeat-custom-help">Bei Wochen bitte Wochentage wählen, bei Monaten den Tag im Monat setzen.</div>
-</div>
-<div class="input-group" id="repeat-preview-group" hidden>
-<label class="input-label" for="repeat-preview">Nächster Termin</label>
-<div id="repeat-preview" class="field-preview" aria-live="polite">—</div>
-</div>
-</div>
-<div class="modal__footer">
-<button type="button" id="task-cancel" class="btn btn-secondary"><span class="label">Abbrechen</span></button>
-<button type="submit" class="btn btn-primary"><span class="label">Speichern</span></button>
-</div>
-</form>
-</div>
-</div>
-<div id="help-backdrop" class="sheet-backdrop" aria-hidden="true">
-<div id="help-sheet" class="sheet" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="help-title">
-<div class="sheet__header">
-<div id="help-title" class="sheet__title">Wie geht das?</div>
-<button type="button" id="help-close" class="modal__close" aria-label="Schließen">×</button>
-</div>
-<div class="sheet__body">
-<div class="card">
-<div class="card-title">Aufgabenliste</div>
-<div class="card-meta">Wischen nach rechts: bearbeiten • Wischen nach links: löschen</div>
-</div>
-<div class="card">
-<div class="card-title">Karteikarten</div>
-<div class="card-meta">Swipe rechts: erledigt • Swipe links: neue Aufgabe (max 3/Tag, nur für freie Aufgaben) • Swipe hoch: nächste Karte</div>
-</div>
-<div class="card">
-<div class="card-title">Swaps</div>
-<div class="card-meta">Du hast pro Tag 3 Swaps. Der Counter steht links am Plan. Feste Aufgaben können nicht getauscht werden.</div>
-</div>
-<div class="card">
-<div class="card-title">Wiederholungen</div>
-<div class="card-meta">Feste Aufgaben haben einen nächsten Termin und werden im Tagesplan vor freien Aufgaben eingeplant. Pro Tag gibt es maximal 3 Aufgaben; Überhang wird automatisch auf den nächsten Tag verschoben.</div>
-</div>
-<div class="card">
-<div class="card-title">Streak</div>
-<div class="card-meta">Wenn du an einem Tag alle 3 Aufgaben erledigst, steigt deine Streak um 1. Verpasst du einen Tag, wird sie zurückgesetzt.</div>
-</div>
-<div class="card">
-<div class="card-title">Daten</div>
-<div class="card-meta">Export speichert alles als JSON. Import ersetzt deine lokalen Daten durch die importierten.</div>
-</div>
-</div>
-</div>
-</div>
-<div id="tutorial-backdrop" class="tutorial-backdrop" aria-hidden="true">
-<div id="tutorial" class="tutorial" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="tutorial-title">
-<div class="tutorial__top">
-<div class="tutorial__brand">HomeOrganizer</div>
-<button type="button" id="tutorial-skip" class="btn btn-secondary tutorial__skip">Überspringen</button>
-</div>
-<div class="tutorial__viewport">
-<div class="tutorial__slides" id="tutorial-slides" style="transform:translateX(0%)">
-<div class="tutorial__slide" data-slide="0">
-<div class="tutorial__art tutorial__art--one">
-<div class="tutorial__shape tutorial__shape--burst"></div>
-<div class="tutorial__shape tutorial__shape--card"></div>
-</div>
-<div class="tutorial__title" id="tutorial-title">Dein Alltag. Drei Karten.</div>
-<div class="tutorial__text">Jeden Tag bekommst du 3 Aufgaben, passend zu deiner verfügbaren Zeit.</div>
-</div>
-<div class="tutorial__slide" data-slide="1">
-<div class="tutorial__art tutorial__art--two">
-<div class="tutorial__shape tutorial__shape--swipe"></div>
-<div class="tutorial__shape tutorial__shape--check"></div>
-</div>
-<div class="tutorial__title">Wischen statt klicken.</div>
-<div class="tutorial__text">Rechts = erledigt • Links = tauschen (3/Tag) • Hoch = nächste Karte.</div>
-</div>
-<div class="tutorial__slide" data-slide="2">
-<div class="tutorial__art tutorial__art--three">
-<div class="tutorial__shape tutorial__shape--streak"></div>
-<div class="tutorial__shape tutorial__shape--spark"></div>
-</div>
-<div class="tutorial__title">Baue deine Streak auf.</div>
-<div class="tutorial__text">Erledige alle 3 Aufgaben am Tag und erhöhe deine Streak – wie bei Duolingo.</div>
-</div>
-</div>
-</div>
-<div class="tutorial__footer">
-<div class="tutorial__dots" id="tutorial-dots" aria-hidden="true">
-<span class="tutorial__dot active"></span>
-<span class="tutorial__dot"></span>
-<span class="tutorial__dot"></span>
-</div>
-<div class="tutorial__actions">
-<button type="button" id="tutorial-back" class="btn btn-secondary">Zurück</button>
-<button type="button" id="tutorial-next" class="btn btn-primary">Weiter</button>
-</div>
-</div>
-</div>
-</div>
-<nav class="tabbar">
-<button class="tab active" data-tab="plan" aria-label="Plan"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.1 0-2 .9-2 2v13a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6c0-1.1-.9-2-2-2zm0 15H5V9h14v10z"/></svg></span><span class="tab__label">Plan</span></button>
-<button class="tab" data-tab="tasks" aria-label="Aufgaben"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 3h-4.18C14.4 1.84 13.3 1 12 1c-1.3 0-2.4.84-2.82 2H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-7 0c.55 0 1 .45 1 1s-.45 1-1 1-1-.45-1-1 .45-1 1-1zm-2 14l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/></svg></span><span class="tab__label">Aufgaben</span></button>
-<button class="tab" data-tab="week" aria-label="Wochenübersicht"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zm0-12H5V6h14v2zm-7 5h5v5h-5z"/></svg></span><span class="tab__label">Woche</span></button>
-<button class="tab" data-tab="stats" aria-label="Statistiken"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9h3v10H5V9zm5 4h3v6h-3v-6zm5-8h3v14h-3V5z"/></svg></span><span class="tab__label">Stats</span></button>
-<button class="tab" data-tab="settings" aria-label="Einstellungen"><span class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.43 12.98c.04-.32.07-.64.07-.98s-.03-.66-.07-.98l2.11-1.65c.19-.15.24-.42.12-.64l-2-3.46c-.12-.22-.39-.3-.61-.22l-2.49 1c-.52-.4-1.08-.73-1.69-.98l-.38-2.65C14.46 2.18 14.25 2 14 2h-4c-.25 0-.46.18-.5.42l-.38 2.65c-.61.25-1.17.59-1.69.98l-2.49-1c-.23-.09-.49 0-.61.22l-2 3.46c-.13.22-.07.49.12.64l2.11 1.65c-.04.32-.07.65-.07.98s.03.66.07.98l-2.11 1.65c-.19.15-.24.42-.12.64l2 3.46c.12.22.39.3.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.04.24.25.42.5.42h4c.25 0 .46-.18.5-.42l.38-2.65c.61-.25 1.17-.59 1.69-.98l2.49 1c.23.09.49 0 .61-.22l2-3.46c.12-.22.07-.49-.12-.64l-2.11-1.65zM12 15.5c-1.93 0-3.5-1.57-3.5-3.5s1.57-3.5 3.5-3.5 3.5 1.57 3.5 3.5-1.57 3.5-3.5 3.5z"/></svg></span><span class="tab__label">Einstellungen</span></button>
-</nav>
-</div>
-<script src="js/db/idb.js"></script>
-<script src="js/logic/recurrence.js"></script>
-<script src="js/logic/weekOverview.js"></script>
-<script src="js/logic/plannerCore.js"></script>
-<script src="js/logic/scheduler.js"></script>
-<script src="js/logic/statsEngine.js"></script>
-<script src="js/ui/cardStack.js"></script>
-<script src="js/ui/listSwipe.js"></script>
-<script>window.APP_VERSION = '2.0.0';</script>
-<script src="js/ui/app.js"></script>
-<script>
-if ('serviceWorker' in navigator) {
-  window.addEventListener('load', function() {
-    navigator.serviceWorker.register('sw.js').then(function(reg) {
-      if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-      reg.addEventListener('updatefound', function() {
-        const sw = reg.installing;
-        if (!sw) return;
-        sw.addEventListener('statechange', function() {
-          if (sw.state === 'installed' && reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
-        });
-      });
-    });
-  });
-}
-</script>
-</body>
+    <script defer src="js/db/idb.js"></script>
+    <script defer src="js/logic/recurrence.js"></script>
+    <script defer src="js/logic/weekOverview.js"></script>
+    <script defer src="js/logic/plannerCore.js"></script>
+    <script defer src="js/logic/scheduler.js"></script>
+    <script defer src="js/logic/statsEngine.js"></script>
+    <script defer src="js/ui/cardStack.js"></script>
+    <script defer src="js/ui/listSwipe.js"></script>
+    <script>
+      window.APP_VERSION = '2.1.0';
+    </script>
+    <script defer src="js/ui/dialogs.js"></script>
+    <script defer src="js/ui/app.js"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () =>
+          navigator.serviceWorker
+            .register('./sw.js')
+            .catch(() => showToast('Offline-Speicherung ist momentan nicht verfügbar.'))
+        );
+      }
+    </script>
+  </body>
 </html>

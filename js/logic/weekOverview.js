@@ -9,7 +9,7 @@
     if (!R) return false;
     if (!task || !task.repeat || task.repeat.kind === 'none') return false;
     const repeat = R.normalizeRepeatConfig(task.repeat);
-    if (repeat.kind === 'none') return false;
+    if (repeat.kind === 'none' || dateKey < repeat.startDate) return false;
 
     if (repeat.kind === 'weekly') {
       const dow = R.weekdayIndexMonday0(dateKey);

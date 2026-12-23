@@ -66,3 +66,8 @@ describe('HomeWeekOverview', () => {
     expect(WeekOverview.default.isTaskDueOnDate(task, '2026-02-02')).toBe(false);
   });
 });
+it('zeigt keine festen Termine vor dem Start in derselben Woche oder im selben Monat', () => {
+  for (const repeat of [{kind:'weekly',daysOfWeek:[0]},{kind:'monthly',dayOfMonth:2}]) {
+    expect(WeekOverview.default.isTaskDueOnDate({repeat:{...repeat,startDate:'2026-02-04'}},'2026-02-02')).toBe(false);
+  }
+});

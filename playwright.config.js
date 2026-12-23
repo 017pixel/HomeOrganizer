@@ -1,9 +1,13 @@
 const { defineConfig } = require('@playwright/test');
 
+const port = Number(process.env.E2E_PORT || 4174);
+const baseURL = 'http://127.0.0.1:' + port;
+
 module.exports = defineConfig({
   testDir: './tests',
   snapshotDir: './tests/__screenshots__',
   fullyParallel: true,
+  workers: 2,
   retries: process.env.CI ? 2 : 0,
   expect: {
     toHaveScreenshot: {
@@ -12,7 +16,7 @@ module.exports = defineConfig({
   },
   use: {
     channel: 'chromium',
-    baseURL: 'http://127.0.0.1:4174',
+    baseURL,
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
     isMobile: true,
@@ -24,10 +28,9 @@ module.exports = defineConfig({
     screenshot: 'only-on-failure'
   },
   webServer: {
-    command: 'npx http-server . -p 4174 -c-1',
-    url: 'http://127.0.0.1:4174',
-    reuseExistingServer: !process.env.CI,
+    command: 'npx http-server . -a 127.0.0.1 -p ' + port + ' -c-1',
+    url: baseURL,
+    reuseExistingServer: false,
     timeout: 120000
   }
 });
-

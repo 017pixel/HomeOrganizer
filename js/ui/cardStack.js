@@ -1,322 +1,192 @@
-function clamp(n, min, max) {
-  return Math.max(min, Math.min(max, n));
-}
-
 class CardStackManager {
-  constructor(containerId, options = {}) {
+  constructor(containerId, options) {
     this.container = document.getElementById(containerId);
-    if (!this.container) throw new Error(`CardStack container not found: ${containerId}`);
-
-    this.options = {
-      swipeThreshold: options.swipeThreshold ?? 80,
-      swipeUpThreshold: options.swipeUpThreshold ?? 60,
-      onSwap: options.onSwap ?? null,
-      onComplete: options.onComplete ?? null
-    };
-
+    this.options = options;
     this.cards = [];
-    this.currentIndex = 0;
-    this.swapsRemaining = 3;
-
-    this.progressEl = document.getElementById('plan-progress');
-    this.hapticZone = document.getElementById('haptic-zone');
-    this.indicators = {
-      left: document.getElementById('swipe-left'),
-      right: document.getElementById('swipe-right'),
-      up: document.getElementById('swipe-up')
-    };
-    this.swapCountEl = document.getElementById('swipe-left-count');
-
-    this.pointer = {
-      active: false,
-      pointerId: null,
-      startX: 0,
-      startY: 0,
-      dx: 0,
-      dy: 0
-    };
-
-    this.onPointerDown = this.onPointerDown.bind(this);
-    this.onPointerMove = this.onPointerMove.bind(this);
-    this.onPointerUp = this.onPointerUp.bind(this);
-
-    this.container.addEventListener('pointerdown', this.onPointerDown);
-    window.addEventListener('pointermove', this.onPointerMove);
-    window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('pointercancel', this.onPointerUp);
-  }
-
-  destroy() {
-    this.container.removeEventListener('pointerdown', this.onPointerDown);
-    window.removeEventListener('pointermove', this.onPointerMove);
-    window.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('pointercancel', this.onPointerUp);
-  }
-
-  getCurrentTask() {
-    return this.cards[this.currentIndex] || null;
-  }
-
-  async loadCards(tasks, meta = {}) {
-    this.cards = Array.isArray(tasks) ? tasks.slice(0, 3) : [];
-    this.swapsRemaining = typeof meta.swapsRemaining === 'number' ? meta.swapsRemaining : (this.swapsRemaining ?? 3);
-    this.currentIndex = clamp(this.currentIndex, 0, Math.max(0, this.cards.length - 1));
-
-    this.container.innerHTML = '';
-    this.cards.forEach((t) => {
-      this.container.appendChild(this.renderCard(t));
+    $('#next-task').onclick = () => this.next();
+    $('#complete-task').onclick = () => this.act('complete');
+    $('#swap-task').onclick = () => this.act('swap');
+    this.container.addEventListener('pointerdown', (e) => {
+      const card = e.target.closest('.stack-current');
+      if (!card || !this.pending?.length || this.busy || !e.isPrimary || e.button !== 0) return;
+      this.drag = { card, id: e.pointerId, x: e.clientX, y: e.clientY };
+      card.setPointerCapture(e.pointerId);
     });
-
-    this.applyStackClasses(this.currentIndex);
-    this.updateProgress();
-    this.updateSwapCount();
-
-    this.ensureGestureHelp();
-  }
-
-  ensureGestureHelp() {
-    const help = document.getElementById('gesture-help');
-    if (!help) return;
-    const onboardingSeen = localStorage.getItem('onboardingSeen') === '1';
-    if (!onboardingSeen) return;
-    const dismissed = localStorage.getItem('gestureHelpDismissed') === '1';
-    if (!dismissed) help.hidden = false;
-    const btn = document.getElementById('gesture-help-dismiss');
-    if (btn && !btn.__bound) {
-      btn.__bound = true;
-      btn.onclick = () => {
-        help.hidden = true;
-        localStorage.setItem('gestureHelpDismissed', '1');
-      };
-    }
-  }
-
-  renderCard(t) {
-    const card = document.createElement('div');
-    card.className = 'card';
-    card.dataset.taskId = String(t.id);
-
-    const badge = document.createElement('div');
-    badge.className = `card__difficulty card__difficulty--${t.difficulty || 'medium'}`;
-    badge.textContent = (t.difficulty || 'medium').toUpperCase();
-
-    const title = document.createElement('div');
-    title.className = 'card-title';
-    title.textContent = t.title;
-
-    const meta = document.createElement('div');
-    meta.className = 'card-meta';
-    const isFixed = !!t.fixed;
-    const fmt = window.HomeRecurrence && typeof window.HomeRecurrence.formatGermanDate === 'function' ? window.HomeRecurrence.formatGermanDate : null;
-    const due = isFixed && t.dueDate ? (fmt ? fmt(t.dueDate) : t.dueDate) : null;
-    meta.textContent = `${isFixed ? 'Fest' : 'Frei'}${due ? ' • fällig ' + due : ''} • ${t.duration} min${t.status === 'done' ? ' • erledigt' : ''}`;
-
-    card.append(badge, title, meta);
-    return card;
-  }
-
-  applyStackClasses(idx) {
-    const cards = Array.from(this.container.querySelectorAll('.card'));
-    cards.forEach((c, i) => {
-      c.classList.remove('stack-current', 'stack-next', 'stack-prev', 'stack-hidden');
-      c.style.transform = '';
-      c.style.transition = '';
-      if (i === idx) c.classList.add('stack-current');
-      else if (i === (idx + 1) % cards.length) c.classList.add('stack-next');
-      else if (i === (idx - 1 + cards.length) % cards.length) c.classList.add('stack-prev');
-      else c.classList.add('stack-hidden');
+    this.container.addEventListener('pointermove', (e) => {
+      if (this.drag?.id !== e.pointerId) return;
+      const { card, x, y } = this.drag;
+      const dx = e.clientX - x,
+        dy = e.clientY - y;
+      card.style.transition = 'none';
+      const turn = reduceMotion() ? 0 : Math.max(-12, Math.min(12, dx / 16));
+      card.style.transform =
+        'translate3d(' + dx + 'px,' + dy + 'px,0) rotateY(' + turn + 'deg) rotateZ(' + turn / 2 + 'deg)';
+      const left = dx < 0;
+      const indicator = $('#swipe-indicator');
+      indicator.textContent =
+        Math.abs(dx) > Math.abs(dy)
+          ? left
+            ? this.swapError() || 'Tauschen'
+            : 'Erledigt'
+          : dy < 0 && this.pending.length > 1
+            ? 'Nächste'
+            : '';
+      indicator.style.opacity = Math.min(1, Math.max(0, (Math.max(Math.abs(dx), Math.abs(dy)) - 12) / 56));
     });
-  }
-
-  updateProgress() {
-    if (!this.progressEl) return;
-    const done = this.cards.filter(t => t.status === 'done').length;
-    this.progressEl.textContent = `${done}/${Math.max(3, this.cards.length || 3)}`;
-  }
-
-  updateSwapCount() {
-    if (this.swapCountEl) this.swapCountEl.textContent = String(this.swapsRemaining ?? 0);
-  }
-
-  showIndicator(kind, amount) {
-    const left = this.indicators.left;
-    const right = this.indicators.right;
-    const up = this.indicators.up;
-    if (!left || !right || !up) return;
-    left.classList.toggle('active', kind === 'left' && amount > 0);
-    right.classList.toggle('active', kind === 'right' && amount > 0);
-    up.classList.toggle('active', kind === 'up' && amount > 0);
-    const val = clamp(amount, 0, 1);
-    if (kind === 'left') left.style.opacity = String(val);
-    if (kind === 'right') right.style.opacity = String(val);
-    if (kind === 'up') up.style.opacity = String(val);
-  }
-
-  clearIndicators() {
-    Object.values(this.indicators).forEach((el) => {
-      if (!el) return;
-      el.classList.remove('active');
-      el.style.opacity = '';
-    });
-  }
-
-  triggerFeedback(type) {
-    const zone = this.hapticZone;
-    if (zone) {
-      const colors = {
-        success: 'var(--success)',
-        warning: 'var(--warning)',
-        error: 'var(--error)',
-        light: 'var(--accent-light)'
-      };
-      zone.style.background = colors[type] || colors.light;
-      zone.style.opacity = '0.2';
-      setTimeout(() => {
-        zone.style.opacity = '0';
-        zone.style.background = 'transparent';
-      }, 200);
-    }
-    if (navigator.vibrate) navigator.vibrate(15);
-  }
-
-  showToast(message) {
-    const toast = document.createElement('div');
-    toast.className = 'toast';
-    toast.textContent = message;
-    document.body.appendChild(toast);
-    setTimeout(() => {
-      toast.classList.add('toast--out');
-      setTimeout(() => toast.remove(), 260);
-    }, 2600);
-  }
-
-  onPointerDown(e) {
-    const currentEl = this.container.querySelector('.stack-current');
-    if (!currentEl) return;
-    if (!currentEl.contains(e.target)) return;
-
-    this.pointer.active = true;
-    this.pointer.pointerId = e.pointerId;
-    this.pointer.startX = e.clientX;
-    this.pointer.startY = e.clientY;
-    this.pointer.dx = 0;
-    this.pointer.dy = 0;
-    currentEl.setPointerCapture?.(e.pointerId);
-  }
-
-  onPointerMove(e) {
-    if (!this.pointer.active) return;
-    if (this.pointer.pointerId !== e.pointerId) return;
-    const currentEl = this.container.querySelector('.stack-current');
-    if (!currentEl) return;
-
-    this.pointer.dx = e.clientX - this.pointer.startX;
-    this.pointer.dy = e.clientY - this.pointer.startY;
-
-    const dx = this.pointer.dx;
-    const dy = this.pointer.dy;
-
-    const absX = Math.abs(dx);
-    const absY = Math.abs(dy);
-
-    const rotate = clamp(dx / 18, -10, 10);
-    currentEl.style.transition = 'none';
-    currentEl.style.transform = `translate(${dx}px, ${dy}px) rotate(${rotate}deg)`;
-
-    if (absX > absY && absX > 10) {
-      this.showIndicator(dx < 0 ? 'left' : 'right', absX / this.options.swipeThreshold);
-    } else if (absY > absX && dy < -10) {
-      this.showIndicator('up', (-dy) / this.options.swipeUpThreshold);
-    } else {
-      this.clearIndicators();
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      this.container.addEventListener(type, (event) => {
+        if (event.pointerId !== this.drag?.id) return;
+        const { card, x, y } = this.drag;
+        this.drag = null;
+        this.resetDrag(card);
+        if (event.type !== 'pointerup') return;
+        const dx = event.clientX - x,
+          dy = event.clientY - y;
+        if (Math.abs(dx) > 80 && Math.abs(dx) > Math.abs(dy)) this.act(dx < 0 ? 'swap' : 'complete');
+        else if (dy < -60 && -dy > Math.abs(dx)) this.next();
+      });
     }
   }
 
-  async onPointerUp(e) {
-    if (!this.pointer.active) return;
-    if (this.pointer.pointerId !== e.pointerId) return;
-    this.pointer.active = false;
+  resetDrag(card) {
+    card.style.transform = card.style.transition = '';
+    $('#swipe-indicator').style.opacity = 0;
+  }
 
-    const currentEl = this.container.querySelector('.stack-current');
-    if (!currentEl) return;
+  swapError() {
+    if (this.pending[0]?.fixed) return 'Fest';
+    return this.swapsRemaining ? '' : 'Tauschen (0)';
+  }
 
-    const dx = this.pointer.dx;
-    const dy = this.pointer.dy;
-    const absX = Math.abs(dx);
-    const absY = Math.abs(dy);
+  next() {
+    if (this.busy || this.pending.length < 2) return;
+    this.select(this.pending[1].id);
+  }
 
-    const swipeHorizontal = absX > this.options.swipeThreshold && absX > absY;
-    const swipeUp = (-dy) > this.options.swipeUpThreshold && absY > absX;
+  select(id) {
+    if (this.busy) return;
+    const index = this.pending.findIndex((t) => t.id === id);
+    if (index <= 0) return;
+    const leaving = this.container.querySelector('.stack-current');
+    const start = getComputedStyle(leaving).transform;
+    this.pending = [...this.pending.slice(index), ...this.pending.slice(0, index)];
+    this.draw();
+    if (reduceMotion()) return;
+    leaving.animate(
+      [
+        { transform: start },
+        { transform: 'translate3d(-12%, -26%, 28px) rotateX(10deg) rotateZ(-8deg)', offset: 0.38 },
+        { transform: 'translate3d(-10%, -22%, -92px) rotateX(-4deg) rotateZ(-6deg)', offset: 0.6 }
+      ],
+      { duration: 440, easing: 'cubic-bezier(.27,.69,.32,1)' }
+    );
+  }
 
-    this.clearIndicators();
-
-    if (!swipeHorizontal && !swipeUp) {
-      currentEl.style.transition = 'transform .2s ease';
-      currentEl.style.transform = '';
-      return;
-    }
-
-    if (swipeUp) {
-      this.triggerFeedback('light');
-      this.currentIndex = (this.currentIndex + 1) % Math.max(1, this.cards.length);
-      this.applyStackClasses(this.currentIndex);
-      return;
-    }
-
-    const isLeft = dx < 0;
-    const kind = isLeft ? 'left' : 'right';
-
-    if (isLeft && (this.swapsRemaining ?? 0) <= 0) {
-      this.triggerFeedback('error');
-      this.showToast('Keine Swaps mehr verfügbar (max 3/Tag)');
-      currentEl.style.transition = 'transform .2s ease';
-      currentEl.style.transform = '';
-      return;
-    }
-
-    currentEl.style.transition = 'transform .22s ease, opacity .22s ease';
-    currentEl.style.opacity = '0';
-    currentEl.style.transform = `translate(${isLeft ? -window.innerWidth : window.innerWidth}px, ${dy}px) rotate(${isLeft ? -12 : 12}deg)`;
-
-    await new Promise(resolve => setTimeout(resolve, 230));
-
-    const currentTask = this.getCurrentTask();
+  async act(action) {
+    const task = this.pending[0];
+    if (!task || this.busy) return;
+    if (action === 'swap' && this.swapError()) return showToast(this.swapError());
+    this.busy = true;
+    const card = this.container.querySelector('.stack-current');
+    const distance = action === 'swap' ? -1 : 1;
+    const animation = reduceMotion()
+      ? null
+      : card.animate(
+          [
+            { transform: getComputedStyle(card).transform, opacity: 1 },
+            { transform: 'translateX(' + distance * 110 + '%) rotateZ(' + distance * 9 + 'deg)', opacity: 0 }
+          ],
+          { duration: 230, easing: 'cubic-bezier(.2,.7,.3,1)', fill: 'forwards' }
+        );
     try {
-      if (kind === 'left' && typeof this.options.onSwap === 'function') {
-        this.triggerFeedback('warning');
-        const updated = await this.options.onSwap(currentTask);
-        if (updated && updated.tasks) {
-          this.swapsRemaining = updated.swapsRemaining ?? this.swapsRemaining;
-          await this.loadCards(updated.tasks, { swapsRemaining: this.swapsRemaining });
-        } else {
-          currentEl.style.opacity = '1';
-          currentEl.style.transition = '';
-          currentEl.style.transform = '';
-        }
-        return;
-      }
-      if (kind === 'right' && typeof this.options.onComplete === 'function') {
-        this.triggerFeedback('success');
-        const updated = await this.options.onComplete(currentTask);
-        if (updated && updated.tasks) {
-          this.swapsRemaining = updated.swapsRemaining ?? this.swapsRemaining;
-          await this.loadCards(updated.tasks, { swapsRemaining: this.swapsRemaining });
-        } else {
-          currentEl.style.opacity = '1';
-          currentEl.style.transition = '';
-          currentEl.style.transform = '';
-        }
-        return;
-      }
-    } catch (err) {
-      this.triggerFeedback('error');
-      this.showToast(err && err.message ? err.message : 'Aktion fehlgeschlagen');
+      const update = action === 'swap' ? this.options.onSwap : this.options.onComplete;
+      const [plan] = await Promise.all([update(task), animation?.finished.catch(() => {})]);
+      if (!plan) throw Error('Bitte lade den Plan neu.');
+      const nextId =
+        action === 'swap'
+          ? plan.tasks[this.cards.findIndex((t) => t.id === task.id)]?.id
+          : this.pending[1]?.id;
+      this.loadCards(plan.tasks, plan, nextId);
+    } catch (error) {
+      showToast(error.message || 'Die Änderung konnte nicht gespeichert werden.');
+    } finally {
+      animation?.cancel();
+      this.busy = false;
     }
+  }
 
-    currentEl.style.opacity = '1';
-    currentEl.style.transition = '';
-    currentEl.style.transform = '';
+  loadCards(tasks, plan, firstId) {
+    this.cards = tasks;
+    this.date = plan.date;
+    this.swapsRemaining = plan.swapsRemaining ?? 3;
+    this.pending = tasks.filter((t) => t.status !== 'done');
+    const index = this.pending.findIndex((t) => t.id === firstId);
+    if (index > 0) this.pending = [...this.pending.slice(index), ...this.pending.slice(0, index)];
+    this.draw();
+  }
+
+  draw() {
+    const current = this.pending[0];
+    const previous = new Map(Array.from(this.container.children, (node) => [node.dataset.taskId, node]));
+    for (const node of previous.values())
+      for (const animation of node.getAnimations()) {
+        if (animation.transitionProperty === undefined) animation.cancel();
+      }
+    const active = [];
+    this.pending.forEach((task, index) => {
+      const node = previous.get(String(task.id)) || el('article', 'card');
+      node.dataset.taskId = task.id;
+      node.className = 'card ' + ['stack-current', 'stack-next', 'stack-prev'][index];
+      node.setAttribute('aria-hidden', String(index !== 0));
+      const title = el('h3', 'card-title');
+      title.textContent = task.title;
+      const meta = el('div', 'card-meta');
+      meta.textContent = task.duration + ' min · ' + (task.fixed ? 'Fester Termin' : 'Frei einteilbar');
+      node.replaceChildren(taskIcon(task.title), title, meta);
+      active.push(node);
+    });
+    if (!current) {
+      const card = el('article', 'card stack-current');
+      const heading = el('h3', 'card-title');
+      const message = el('div', 'card-meta');
+      heading.textContent = this.cards.length ? 'Alles erledigt' : 'Heute ist nichts geplant';
+      message.textContent = this.cards.length
+        ? 'Für heute bist du fertig.'
+        : 'Füge eine freie Aufgabe hinzu.';
+      card.append(icon(this.cards.length ? 'done_all' : 'checklist'), heading, message);
+      if (!this.cards.length) {
+        const add = el('button', 'btn btn-primary');
+        add.textContent = 'Aufgabe hinzufügen';
+        add.onclick = () => openTaskModal();
+        card.append(add);
+      }
+      active.push(card);
+    }
+    // Keep card nodes mounted so their perspective transitions can be interrupted.
+    for (const node of previous.values()) if (!active.includes(node)) node.remove();
+    for (const node of active) if (!node.isConnected) this.container.append(node);
+    $('.plan-actions').hidden = !current;
+    $('#swap-task').disabled = !!this.swapError();
+    $('#swap-label').textContent = this.swapError() || 'Tauschen (' + this.swapsRemaining + ')';
+    $('#next-task').disabled = this.pending.length < 2;
+    $('.plan-summary').hidden = !this.cards.length;
+    $('#plan-progress').textContent =
+      this.cards.length - this.pending.length + ' von ' + this.cards.length + ' erledigt';
+    const rows = this.cards.map((task) => {
+      const done = task.status === 'done';
+      const row = el('button', 'plan-row');
+      row.disabled = done;
+      if (task === current) row.setAttribute('aria-current', 'true');
+      const label = el('span');
+      label.textContent = task.title;
+      const duration = el('span', 'duration');
+      duration.textContent = task.duration + ' min';
+      row.append(done ? icon('check_circle') : el('span', 'mark'), label, duration);
+      row.onclick = () => this.select(task.id);
+      if (done) row.setAttribute('aria-label', task.title + ' erledigt');
+      return row;
+    });
+    $('#plan-list').replaceChildren(...rows);
   }
 }
-
 window.CardStackManager = CardStackManager;

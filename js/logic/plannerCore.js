@@ -1,9 +1,19 @@
-;(function (root, factory) {
+(function (root, factory) {
   const api = factory(root.HomeRecurrence);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.HomePlannerCore = api;
 })(typeof window !== 'undefined' ? window : globalThis, function (HomeRecurrence) {
-  const R = HomeRecurrence || (typeof require === 'function' ? (() => { try { return require('./recurrence.js'); } catch { return null; } })() : null);
+  const R =
+    HomeRecurrence ||
+    (typeof require === 'function'
+      ? (() => {
+          try {
+            return require('./recurrence.js');
+          } catch {
+            return null;
+          }
+        })()
+      : null);
   function assert(condition, message) {
     if (!condition) throw new Error(message);
   }
@@ -45,20 +55,34 @@
     if (a === b) return 0;
     return a < b ? -1 : 1;
   }
-  function buildPlanTasks({ dateKey, tasks, minutes, maxTasks = 3, rng = Math.random, excludeTaskIds = new Set(), taskUsageCounts = {} }) {
+  function buildPlanTasks({
+    dateKey,
+    tasks,
+    minutes,
+    maxTasks = 3,
+    rng = Math.random,
+    excludeTaskIds = new Set(),
+    taskUsageCounts = {},
+    prepared = false
+  }) {
     assert(typeof dateKey === 'string' && dateKey.length === 10, 'Ungültiges Datum');
-    const list = Array.isArray(tasks) ? tasks.slice() : [];
-    const normalized = list.map((t) => (R ? R.ensureTaskNextDue(t, dateKey) : { ...t, nextDue: null }));
+    const list = Array.isArray(tasks) ? tasks : [];
+    const normalized = prepared
+      ? list
+      : list.map((t) => (R ? R.ensureTaskNextDue(t, dateKey) : { ...t, nextDue: null }));
     const fixedCandidates = normalized
-      .filter((t) => isFixed(t) && compareDateKeys(t.nextDue, dateKey) === 0)
+      .filter((t) => isFixed(t) && t.nextDue && t.nextDue <= dateKey)
       .sort((a, b) => {
         const d = compareDateKeys(a.nextDue, b.nextDue);
         if (d !== 0) return d;
         return (a.id ?? 0) - (b.id ?? 0);
       });
-    const dailyFixed = fixedCandidates.filter(t => isDailyRepeat(t));
-    let otherFixed = fixedCandidates.filter(t => !isDailyRepeat(t));
-    const dailyPicked = dailyFixed.slice(0, 1).map(toFixedPlanTask);
+    const dailyFixed = fixedCandidates.filter((t) => isDailyRepeat(t));
+    let otherFixed = fixedCandidates.filter((t) => !isDailyRepeat(t));
+    const dailyPicked = dailyFixed
+      .sort((a, b) => (taskUsageCounts[a.id] || 0) - (taskUsageCounts[b.id] || 0))
+      .slice(0, Math.min(1, maxTasks))
+      .map(toFixedPlanTask);
     const maxOther = maxTasks - dailyPicked.length;
     if (otherFixed.length > maxOther) {
       for (let i = otherFixed.length - 1; i > 0; i--) {
@@ -66,6 +90,8 @@
         [otherFixed[i], otherFixed[j]] = [otherFixed[j], otherFixed[i]];
       }
     }
+    // Randomise equal dates only. Overflow from earlier days has priority.
+    otherFixed.sort((a, b) => compareDateKeys(a.nextDue, b.nextDue));
     const otherPicked = otherFixed.slice(0, maxOther).map(toFixedPlanTask);
     const fixedPicked = [...dailyPicked, ...otherPicked].slice(0, maxTasks);
     const fixedIds = new Set(fixedPicked.map((t) => t.id));
@@ -73,15 +99,33 @@
     if (slots === 0) return { tasks: fixedPicked, targetDifficulty: 'fixed' };
     const freeTasks = normalized.filter((t) => !isFixed(t) && !fixedIds.has(t.id));
     if (!freeTasks.length) return { tasks: fixedPicked, targetDifficulty: 'fixed+empty' };
-    let availableFree = freeTasks.filter(t => !excludeTaskIds.has(t.id));
+    let availableFree = freeTasks.filter((t) => !excludeTaskIds.has(t.id));
     if (availableFree.length < slots) availableFree = freeTasks;
-    const sorted = [...availableFree].sort((a, b) => {
-      const aUsage = taskUsageCounts[a.id] || 0;
-      const bUsage = taskUsageCounts[b.id] || 0;
-      if (aUsage !== bUsage) return aUsage - bUsage;
-      return rng() - 0.5;
-    });
-    const selected = sorted.slice(0, slots).map(toPlanTask);
+    // Pick at most three minima without sorting the entire pool or using a random comparator.
+    const selected = [];
+    let budget = minutes - fixedPicked.reduce((sum, t) => sum + t.duration, 0);
+    while (selected.length < slots && availableFree.length) {
+      let best = 0,
+        ties = 0,
+        minUsage = Infinity,
+        fits = false;
+      for (let i = 0; i < availableFree.length; i++) {
+        const task = availableFree[i];
+        const usage = taskUsageCounts[task.id] || 0;
+        const withinBudget = task.duration <= budget;
+        if (usage < minUsage || (usage === minUsage && withinBudget && !fits)) {
+          best = i;
+          ties = 1;
+          minUsage = usage;
+          fits = withinBudget;
+        } else if (usage === minUsage && withinBudget === fits && rng() < 1 / ++ties) {
+          best = i;
+        }
+      }
+      const [task] = availableFree.splice(best, 1);
+      selected.push(toPlanTask(task));
+      budget -= task.duration;
+    }
     return { tasks: fixedPicked.concat(selected), targetDifficulty: 'balanced' };
   }
   return { buildPlanTasks, getDifficulty };

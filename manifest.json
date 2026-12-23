@@ -25,5 +25,13 @@
       "type": "image/png",
       "purpose": "maskable"
     }
+  ],
+  "lang": "de",
+  "dir": "ltr",
+  "description": "Plane deine Haushaltsaufgaben und behalte feste Termine im Blick.",
+  "scope": "./",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
   ]
 }

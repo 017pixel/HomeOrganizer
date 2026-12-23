@@ -9,8 +9,8 @@
     "test:unit": "vitest run"
   },
   "devDependencies": {
-    "@playwright/test": "^1.62.1",
+    "@playwright/test": "^1.66.1",
     "http-server": "^14.1.1",
-    "vitest": "^4.1.10"
+    "vitest": "^5.1.2"
   }
 }

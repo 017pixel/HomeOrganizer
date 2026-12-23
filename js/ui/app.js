@@ -1,1266 +1,730 @@
-function $(s){return document.querySelector(s)}
-function el(tag,cls){const e=document.createElement(tag);if(cls)e.className=cls;return e}
-function todayKey(){return new Date().toISOString().slice(0,10)}
-function showToast(message){
-  if (window.cardStackManager && typeof window.cardStackManager.showToast === 'function') {
-    window.cardStackManager.showToast(message);
-    return;
-  }
-  const toast=document.createElement('div');
-  toast.className='toast';
-  toast.textContent=message;
-  document.body.appendChild(toast);
-  setTimeout(()=>{toast.classList.add('toast--out');setTimeout(()=>toast.remove(),260)},2600);
+const $ = (selector) => document.querySelector(selector);
+function todayKey() {
+  return HomeRecurrence.localDateKey();
 }
-function updateThemeColorMeta(theme) {
-  const color = theme === 'light' ? '#f9f9f9' : '#1a1a1a';
-  let meta = document.querySelector('meta[name="theme-color"]:not([media])');
-  if (!meta) {
-    meta = document.createElement('meta');
-    meta.name = 'theme-color';
-    document.head.appendChild(meta);
-  }
-  meta.content = color;
+let keyboardNavigation = false;
+document.addEventListener(
+  'keydown',
+  () => {
+    keyboardNavigation = true;
+  },
+  true
+);
+document.addEventListener(
+  'pointerdown',
+  () => {
+    keyboardNavigation = false;
+  },
+  true
+);
+const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches || keyboardNavigation;
+function el(tag, cls) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  return node;
 }
-function yesterdayKey(dateKey){
-  const d=new Date(dateKey+'T12:00:00.000Z');
-  d.setUTCDate(d.getUTCDate()-1);
-  return d.toISOString().slice(0,10);
+function icon(name) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  const use = document.createElementNS(ns, 'use');
+  use.setAttribute('href', 'assets/icons/symbols.svg#' + name);
+  svg.setAttribute('aria-hidden', 'true');
+  svg.append(use);
+  return svg;
 }
-function isSameDay(a,b){return a===b}
-function isNextDay(prev,current){
-  if(!prev||!current) return false;
-  const a=new Date(prev+'T12:00:00.000Z');
-  const b=new Date(current+'T12:00:00.000Z');
-  const diff=(b-a)/(24*60*60*1000);
-  return Math.round(diff)===1;
+function taskIcon(title) {
+  const symbols = [
+    [/einkauf|besorg/i, 'shopping_cart'],
+    [/küche|geschirr/i, 'kitchen'],
+    [/bad|dusche/i, 'shower'],
+    [/wäsch|bügel/i, 'local_laundry_service'],
+    [/saug/i, 'vacuum'],
+    [/fenster/i, 'window'],
+    [/pflanz|blumen|gieß/i, 'potted_plant'],
+    [/putz|reinig|wisch/i, 'cleaning_services']
+  ];
+  return icon(symbols.find(([pattern]) => pattern.test(title))?.[1] || 'task_alt');
 }
-async function getStreak(){
-  const s=await HomeDB.streaks.get('daily');
-  if(s && typeof s.count==='number') return s;
-  return {id:'daily',count:0,lastCompletedDate:null};
+
+function showToast(message) {
+  $('.toast')?.remove();
+  const toast = el('div', 'toast');
+  toast.setAttribute('role', 'status');
+  toast.textContent = message;
+  (Array.from(document.querySelectorAll('dialog:modal')).at(-1) || document.body).append(toast);
+  setTimeout(() => toast.remove(), 3400);
 }
-async function setStreak(streak){
-  await HomeDB.streaks.put(streak);
+
+const defaultAvailability = {
+  key: 'availability',
+  montag: 60,
+  dienstag: 60,
+  mittwoch: 60,
+  donnerstag: 60,
+  freitag: 60,
+  samstag: 90,
+  sonntag: 90
+};
+function setTheme(theme) {
+  const light = theme === 'light';
+  document.documentElement.dataset.theme = light ? 'light' : 'dark';
+  $('#theme-toggle').checked = !light;
+  $('meta[name=theme-color]').content = getComputedStyle(document.documentElement)
+    .getPropertyValue('--bg')
+    .trim();
 }
-async function updateStreakIfEligible(planDate, plan){
-  if(!plan || !plan.tasks || plan.tasks.length<3) return;
-  const allDone = plan.tasks.every(t=>t.status==='done');
-  if(!allDone) return;
-  const streak=await getStreak();
-  if(isSameDay(streak.lastCompletedDate, planDate)) return;
-  const nextCount = isNextDay(streak.lastCompletedDate, planDate) ? (streak.count + 1) : 1;
-  await setStreak({id:'daily',count:nextCount,lastCompletedDate:planDate});
-}
-async function ensureDayRollover(){
-  const today=todayKey();
-  const lastSeen=localStorage.getItem('lastSeenDate');
-  if(lastSeen !== today){
-    const streak=await getStreak();
-    const y=yesterdayKey(today);
-    if(streak.lastCompletedDate && !isSameDay(streak.lastCompletedDate, y)){
-      await setStreak({id:'daily',count:0,lastCompletedDate:null});
+
+async function ensureDefaults() {
+  const [availability, theme] = await Promise.all([
+    HomeDB.settings.get('availability'),
+    HomeDB.settings.get('theme')
+  ]);
+  setTheme(theme?.value);
+  if (availability) return;
+  await HomeDB.transaction(['tasks', 'settings'], 'readwrite', async (store, read) => {
+    const settings = store('settings');
+    const tasks = store('tasks');
+    if (await read(settings.get('availability'))) return;
+    settings.put(defaultAvailability);
+    if ((await read(tasks.count())) || (await read(settings.get('lastAppVersion')))) return;
+    for (const [title, duration] of [
+      ['Küche aufräumen', 30],
+      ['Bad reinigen', 60],
+      ['Wäsche falten', 15],
+      ['Boden saugen', 30],
+      ['Fenster putzen', 60],
+      ['Einkaufsliste erstellen', 15]
+    ]) {
+      tasks.add({ title, duration });
     }
-    localStorage.setItem('lastSeenDate', today);
-  }
-  const existing = await HomeDB.dailyPlans.get(today);
-  if(!existing) await HomeScheduler.generateDailyPlan();
-  if(window.HomeScheduler && typeof window.HomeScheduler.ensurePlansForDays === 'function'){
-    await window.HomeScheduler.ensurePlansForDays(14);
-  }
+  });
 }
-function scheduleMidnightRefresh(){
-  const now=new Date();
-  const next=new Date(now);
-  next.setHours(24,0,5,0);
-  const ms=next-now;
-  setTimeout(async()=>{
+
+let day;
+async function ensureDayRollover() {
+  const today = todayKey();
+  const version = await HomeDB.settings.get('lastAppVersion');
+  const changed = version?.value !== window.APP_VERSION;
+  if (changed || day !== today) {
+    const streak = await HomeDB.streaks.get('daily');
+    if (streak?.lastCompletedDate && streak.lastCompletedDate < HomeRecurrence.addDaysKey(today, -1)) {
+      await HomeDB.streaks.put({ id: 'daily', count: 0, lastCompletedDate: null });
+    }
+    await HomeScheduler.ensurePlansForDays(1, changed && version ? today : undefined);
+    if (changed) await HomeDB.settings.put({ key: 'lastAppVersion', value: window.APP_VERSION });
+    day = today;
+  }
+  return changed && Boolean(version?.value);
+}
+function scheduleMidnightRefresh() {
+  const now = new Date();
+  const next = new Date(now);
+  next.setHours(24, 0, 0, 50);
+  setTimeout(async () => {
+    try {
+      await checkDay();
+    } finally {
+      scheduleMidnightRefresh();
+    }
+  }, next - now);
+}
+async function checkDay() {
+  if (day === todayKey()) return;
+  try {
     await ensureDayRollover();
-    await renderPlan();
-    await renderStats();
-    scheduleMidnightRefresh();
-  }, ms);
-}
-async function ensureDefaults(){
-  const hasAvail = await HomeDB.settings.get('availability');
-  if(!hasAvail) await HomeDB.settings.put({key:'availability',montag:60,dienstag:60,mittwoch:60,donnerstag:60,freitag:60,samstag:90,sonntag:90});
-  const themeEntry = await HomeDB.settings.get('theme');
-  const theme = themeEntry && themeEntry.value ? themeEntry.value : 'dark';
-  const normalizedTheme = theme === 'light' ? 'light' : 'dark';
-  document.documentElement.setAttribute('data-theme', normalizedTheme);
-  document.body.setAttribute('data-theme', normalizedTheme);
-  updateThemeColorMeta(normalizedTheme);
-  const tasks = await HomeDB.tasks.list();
-  if(!tasks.length){
-    await HomeDB.tasks.add({title:'Küche aufräumen',duration:30});
-    await HomeDB.tasks.add({title:'Bad reinigen',duration:60});
-    await HomeDB.tasks.add({title:'Wäsche falten',duration:15});
-    await HomeDB.tasks.add({title:'Boden saugen',duration:30});
-    await HomeDB.tasks.add({title:'Fenster putzen',duration:60});
-    await HomeDB.tasks.add({title:'Einkaufsliste erstellen',duration:15});
+    tasksRevision = statsRevision = undefined;
+    await refreshTab();
+  } catch (e) {
+    showToast(e.message);
   }
 }
-function renderTaskItem(t){
-  const wrapper = el('div', 'list-item-wrapper');
-  wrapper.dataset.taskId = String(t.id);
 
-  const editAction = el('div', 'list-item-action list-item-action--edit');
-  editAction.innerHTML = '<svg viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04c.39-.39.39-1.02 0-1.41l-2.34-2.34c-.39-.39-1.02-.39-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg><span>Bearbeiten</span>';
-
-  const deleteAction = el('div', 'list-item-action list-item-action--delete');
-  deleteAction.innerHTML = '<span>Löschen</span><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>';
-
-  const li=el('div','list-item');
-  const title=el('div','list-title');title.textContent=t.title;
-  const meta=el('div','card-meta');
-  const isFixed = t && t.repeat && t.repeat.kind && t.repeat.kind !== 'none';
-  const parts = [];
-  if (isFixed) {
-    const fmt = window.HomeRecurrence && typeof window.HomeRecurrence.formatGermanDateTime === 'function' ? window.HomeRecurrence.formatGermanDateTime : null;
-    const due = t.nextDue ? (fmt ? fmt(t.nextDue, t.repeat && t.repeat.time ? t.repeat.time : null) : t.nextDue) : '—';
-    parts.push(`nächster Termin am ${due}`);
+let cardStackManager, planRevision;
+async function renderPlan() {
+  const revision = HomeDB.revision();
+  if (revision === planRevision && cardStackManager?.date === todayKey()) return;
+  const plan = await HomeScheduler.getOrFixTodayPlan();
+  $('#plan-date').textContent = new Date().toLocaleDateString('de-DE', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long'
+  });
+  async function apply(method, task) {
+    const date = cardStackManager.date;
+    if (date !== todayKey()) {
+      await checkDay();
+      throw Error('Ein neuer Tag hat begonnen.');
+    }
+    return method(date, task.id);
   }
-  parts.push(`${t.duration} min`);
-  if (t && t.repeatError) parts.push(String(t.repeatError));
-  meta.textContent = parts.join(' • ');
-  const left=el('div');left.append(title,meta);
-  li.append(left);
-
-  wrapper.append(editAction, deleteAction, li);
-  return wrapper;
-}
-let listSwipeManager = null;
-async function renderTasks(){
-  const c=$('#tasks-container');
-  if(!c) return;
-  c.innerHTML='';
-  const tasks=await HomeDB.tasks.list();
-  if(tasks.length===0){
-    const empty=el('div','list-empty');
-    empty.textContent='Noch keine Aufgaben. Füge deine erste hinzu.';
-    c.append(empty);
-    return;
-  }
-  tasks.forEach(t=>c.append(renderTaskItem(t)));
-
-  if (!listSwipeManager) {
-    listSwipeManager = new ListSwipeManager('tasks-container', {
-      threshold: 60,
-      onEdit: async (id) => {
-        const task = await HomeDB.tasks.get(parseInt(id, 10));
-        if (task) openTaskModal(task);
-      },
-      onDelete: async (id) => {
-        await HomeDB.tasks.del(parseInt(id, 10));
-        await renderTasks();
-        if(window.HomeScheduler&&typeof window.HomeScheduler.regenerateFuturePlans==='function'&&window.HomeRecurrence){
-          const tomorrow=window.HomeRecurrence.addDaysKey(todayKey(),1);
-          await window.HomeScheduler.regenerateFuturePlans(tomorrow);
-        }
-      }
-    });
-  }
-}
-async function getOrFixTodayPlan(){
-  if (window.HomeScheduler && typeof HomeScheduler.getOrFixTodayPlan === 'function') return HomeScheduler.getOrFixTodayPlan();
-  let plan=await HomeDB.dailyPlans.get(todayKey());
-  if(!plan || !plan.tasks || plan.tasks.length<3) plan=await HomeScheduler.generateDailyPlan();
-  return plan;
-}
-let cardStackManager = null;
-async function renderPlan(){
-  const plan=await getOrFixTodayPlan();
-  const cardsContainer = document.getElementById('cards-container');
-  if (!cardsContainer) return;
   if (!cardStackManager) {
     cardStackManager = new CardStackManager('cards-container', {
-      swipeThreshold: 80,
-      swipeUpThreshold: 60,
-      onSwap: async (task) => {
-        if (!task || task.id < 0) return null;
-        const updated = await HomeScheduler.swapTask(todayKey(), task.id);
-        return { tasks: updated.tasks, swapsRemaining: updated.swapsRemaining };
-      },
-      onComplete: async (task) => {
-        if (!task || task.id < 0) return null;
-        const updated = await HomeScheduler.completeTask(todayKey(), task.id);
-        const allDone = updated && updated.tasks && updated.tasks.every(t => t.status === 'done');
-        if (allDone) {
-          cardStackManager.showToast('Alle Aufgaben erledigt - Gut gemacht!');
-          await updateStreakIfEligible(todayKey(), updated);
-          await renderStats();
-        }
-        return { tasks: updated.tasks, swapsRemaining: updated.swapsRemaining };
-      }
+      onSwap: (task) => apply(HomeScheduler.swapTask, task),
+      onComplete: (task) => apply(HomeScheduler.completeTask, task)
     });
-    window.cardStackManager = cardStackManager;
   }
-  await cardStackManager.loadCards(plan.tasks, { swapsRemaining: plan.swapsRemaining });
+  planRevision = revision;
+  window.cardStackManager = cardStackManager;
+  cardStackManager.loadCards(plan.tasks, plan, cardStackManager.pending?.[0]?.id);
 }
-function initTabs(){
-  const tabs=Array.from(document.querySelectorAll('.tab'));
-  const sections={
-    plan: document.querySelector('.daily-plan'),
-    tasks: document.querySelector('.tasks'),
-    week: document.querySelector('.week-overview'),
-    stats: document.querySelector('.stats'),
-    settings: document.querySelector('.settings'),
-  };
-  Object.values(sections).forEach((el)=>{if(el) el.classList.add('page');});
-  let currentTab = tabs.find(t=>t.classList.contains('active'))?.dataset.tab || 'plan';
-  const setActiveTab=async(tab)=>{
-    const prevTab = currentTab;
-    currentTab = tab;
-    const prevEl = sections[prevTab];
-    const nextEl = sections[tab];
-    const fabBtn = document.getElementById('add-task');
-    if(prevEl) prevEl.hidden = true;
-    if(nextEl){
-      nextEl.hidden = false;
-      nextEl.classList.remove('page-enter-left','page-enter-right');
-      const prevIdx = tabs.findIndex(t=>t.dataset.tab===prevTab);
-      const nextIdx = tabs.findIndex(t=>t.dataset.tab===tab);
-      const dir = prevIdx !== -1 && nextIdx !== -1 && nextIdx < prevIdx ? 'left' : 'right';
-      nextEl.classList.add(dir === 'left' ? 'page-enter-left' : 'page-enter-right');
-      const onEnd = () => {
-        nextEl.classList.remove('page-enter-left','page-enter-right');
-        nextEl.removeEventListener('animationend', onEnd);
-      };
-      nextEl.addEventListener('animationend', onEnd);
+
+async function deleteTask(id) {
+  if (
+    !(await confirmAction(
+      'Aufgabe löschen?',
+      'Sie verschwindet aus offenen Plänen. Erledigte Aufgaben bleiben im Verlauf.',
+      'Löschen'
+    ))
+  )
+    return false;
+  try {
+    await HomeScheduler.editTasks((store) => store.delete(id));
+    await refreshTab();
+    return true;
+  } catch (error) {
+    showToast(error.message);
+    return false;
+  }
+}
+
+let taskList, tasksRevision, statsRevision;
+async function renderTasks() {
+  const container = $('#tasks-container');
+  const revision = HomeDB.revision();
+  if (tasksRevision === revision) return;
+  const tasks = await HomeScheduler.listTasks();
+  const today = todayKey();
+  const dueToday = tasks.some((t) => t.nextDue && t.nextDue < today)
+    ? (await HomeDB.dailyPlans.get(today))?.tasks || []
+    : [];
+  const rows = tasks.map((entry) => {
+    const task =
+      entry.repeat && entry.repeat.kind !== 'none' ? HomeRecurrence.ensureTaskNextDue(entry, today) : entry;
+    const wrapper = el('div', 'list-item-wrapper');
+    const row = el('button', 'list-item');
+    row.dataset.taskId = task.id;
+    const title = el('span', 'list-title');
+    title.textContent = task.title;
+    const info = el('span', 'duration');
+    const dueKey =
+      dueToday.find((t) => t.id === task.id && t.fixed && t.status !== 'done')?.dueDate || task.nextDue;
+    const due = dueKey ? ' · ' + HomeRecurrence.formatGermanDateTime(dueKey, task.repeat?.time) : '';
+    info.textContent = task.duration + ' min' + due + (task.repeatError ? ' · ' + task.repeatError : '');
+    row.append(title, info);
+    wrapper.append(row);
+    return wrapper;
+  });
+  if (!rows.length) {
+    const empty = el('p', 'empty');
+    empty.textContent = 'Noch keine Aufgaben. Lege deine erste Aufgabe an.';
+    rows.push(empty);
+  }
+  container.replaceChildren(...rows);
+  tasksRevision = revision;
+  taskList ||= new ListSwipeManager('tasks-container', {
+    onEdit: async (id) => {
+      try {
+        const task = await HomeDB.tasks.get(id);
+        if (task) openTaskModal(task);
+      } catch (error) {
+        showToast(error.message);
+      }
+    },
+    onDelete: deleteTask
+  });
+}
+
+let activeTab;
+const pages = {
+  plan: '.daily-plan',
+  tasks: '.tasks',
+  week: '.week-overview',
+  stats: '.stats',
+  settings: '.settings'
+};
+const renderers = {
+  plan: renderPlan,
+  tasks: renderTasks,
+  stats: renderStats,
+  week: () => renderWeekOverview(0)
+};
+async function refreshTab() {
+  await renderers[activeTab]?.();
+}
+function initTabs() {
+  const tabs = Array.from(document.querySelectorAll('.tab'));
+  const keys = Object.keys(pages);
+  const setActiveTab = async (tab) => {
+    const previous = activeTab;
+    activeTab = keys.includes(tab) ? tab : 'plan';
+    localStorage.setItem('homeorganizer.tab', activeTab);
+    const section = $(pages[activeTab]);
+    const reverse = keys.indexOf(previous) > keys.indexOf(activeTab);
+    for (const button of tabs) {
+      const key = button.dataset.tab;
+      const selected = key === activeTab;
+      $(pages[key]).hidden = !selected;
+      button.setAttribute('aria-selected', String(selected));
+      button.classList.toggle('active', selected);
+      button.tabIndex = selected ? 0 : -1;
     }
-    Object.entries(sections).forEach(([key,el])=>{
-      if(!el) return;
-      if(key!==tab) el.hidden = true;
-    });
-    tabs.forEach(btn=>{
-      const active = btn.dataset.tab === tab;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-selected', active ? 'true' : 'false');
-      btn.setAttribute('tabindex', active ? '0' : '-1');
-    });
-    if (fabBtn) {
-      fabBtn.hidden = tab !== 'tasks';
+    $('#add-task').hidden = activeTab !== 'tasks';
+    $('.app-main').scrollTop = 0;
+    section.getAnimations().forEach((animation) => animation.cancel());
+    if (previous && previous !== activeTab && !reduceMotion()) {
+      section.animate(
+        [
+          { opacity: 0, transform: 'translateX(' + (reverse ? -56 : 56) + 'px)' },
+          { opacity: 1, transform: 'translateX(0)' }
+        ],
+        { duration: 320, easing: 'cubic-bezier(.16,1,.3,1)' }
+      );
     }
     try {
-      if (tab==='plan') await renderPlan();
-      if (tab==='tasks') await renderTasks();
-      if (tab==='week') await renderWeekOverview(0);
-      if (tab==='stats') await renderStats();
-    } catch (err) {
-      console.error(`Error rendering tab ${tab}:`, err);
-      showToast('Fehler beim Anzeigen: ' + err.message);
+      await refreshTab();
+    } catch (error) {
+      showToast('Ansicht konnte nicht geladen werden. ' + error.message);
     }
   };
-  tabs.forEach((b,idx)=>{
-    b.setAttribute('role','tab');
-    b.onclick=()=>setActiveTab(b.dataset.tab);
-    b.addEventListener('keydown',(e)=>{
-      if(e.key!=='ArrowLeft'&&e.key!=='ArrowRight') return;
-      e.preventDefault();
-      const nextIdx = e.key==='ArrowRight' ? (idx+1)%tabs.length : (idx-1+tabs.length)%tabs.length;
-      tabs[nextIdx].focus();
-      setActiveTab(tabs[nextIdx].dataset.tab);
-    });
+  $('.tabbar').setAttribute('role', 'tablist');
+  tabs.forEach((button, index) => {
+    button.setAttribute('role', 'tab');
+    button.title = button.getAttribute('aria-label');
+    button.id = 'tab-' + button.dataset.tab;
+    const page = $(pages[button.dataset.tab]);
+    page.id = 'page-' + button.dataset.tab;
+    page.setAttribute('aria-labelledby', button.id);
+    button.setAttribute('aria-controls', page.id);
+    page.setAttribute('role', 'tabpanel');
+    button.onclick = () => setActiveTab(button.dataset.tab);
+    button.onkeydown = (event) => {
+      const positions = {
+        ArrowLeft: (index + tabs.length - 1) % tabs.length,
+        ArrowRight: (index + 1) % tabs.length,
+        Home: 0,
+        End: tabs.length - 1
+      };
+      const next = tabs[positions[event.key]];
+      if (next) {
+        event.preventDefault();
+        next.focus();
+        next.click();
+      }
+    };
   });
-  const tabbar=document.querySelector('.tabbar');
-  if(tabbar) tabbar.setAttribute('role','tablist');
   window.__setActiveTab = setActiveTab;
 }
-function initActions(){
-  const weekPrev=$('#week-prev');
-  if(weekPrev)weekPrev.onclick=()=>navigateWeek(-1);
-  const weekNext=$('#week-next');
-  if(weekNext)weekNext.onclick=()=>navigateWeek(1);
 
-  var weekGrid=$('#week-grid');
-  if(weekGrid)initWeekSwipe(weekGrid);
-
-  $('#add-task').onclick=()=>openTaskModal();
-  const toggle=$('#theme-toggle');
-  if(toggle){
-    const current=document.documentElement.getAttribute('data-theme') || 'dark';
-    toggle.checked=current==='dark';
-    toggle.onchange=async()=>{
-      const next=toggle.checked?'dark':'light';
-      document.documentElement.setAttribute('data-theme', next);
-      document.body.setAttribute('data-theme', next);
-      updateThemeColorMeta(next);
-      await HomeDB.settings.put({key:'theme',value:next});
-      renderStats();
-    };
-  }
-
-  const helpBtn = $('#open-help');
-  if (helpBtn) helpBtn.onclick = () => openHelpSheet();
-  const restartTutorialBtn = $('#restart-tutorial');
-  if (restartTutorialBtn) restartTutorialBtn.onclick = () => {
-    localStorage.removeItem('onboardingSeen');
-    openTutorial();
-  };
-  const exportBtn = $('#export-data');
-  if (exportBtn) exportBtn.onclick = () => exportData();
-  const importBtn = $('#import-data');
-  const importFile = $('#import-file');
-  if (importBtn && importFile) {
-    importBtn.onclick = () => importFile.click();
-    importFile.onchange = async () => {
-      const file = importFile.files && importFile.files[0];
-      importFile.value = '';
-      if (!file) return;
-      try {
-        await importData(file);
-        showToast('Import erfolgreich');
-        if(window.HomeScheduler&&typeof window.HomeScheduler.regenerateFuturePlans==='function'&&window.HomeRecurrence){
-          const tomorrow=window.HomeRecurrence.addDaysKey(todayKey(),1);
-          await window.HomeScheduler.regenerateFuturePlans(tomorrow);
-        }
-        await renderPlan();
-        await renderTasks();
-        await renderStats();
-      } catch (e) {
-        showToast(e && e.message ? e.message : 'Import fehlgeschlagen');
-      }
-    };
-  }
-
-  const resetBtn = $('#danger-reset');
-  if (resetBtn) resetBtn.onclick = async () => {
-    if (confirm('Möchtest du wirklich alle Daten löschen? Dies kann nicht rückgängig gemacht werden.')) {
-      localStorage.clear();
-      const req = indexedDB.deleteDatabase('homeorganizer');
-      req.onsuccess = () => {
-        alert('Daten gelöscht. Die App wird neu geladen.');
-        location.reload();
-      };
-      req.onerror = () => {
-        alert('Fehler beim Löschen der Datenbank.');
-      };
-    }
-  };
-
-  const repairBtn = $('#repair-plan');
-  if (repairBtn) repairBtn.onclick = async () => {
-    if (confirm('Alle Aufgaben werden normalisiert und alle Pläne ab heute neu generiert. Bereits erledigte Aufgaben heute bleiben erhalten.')) {
-      if (window.HomeScheduler && typeof window.HomeScheduler.regenerateFuturePlans === 'function' && window.HomeRecurrence) {
-        let fixedCount = 0;
-        const tasks = await HomeDB.tasks.list();
-        const today = todayKey();
-        for (const task of tasks) {
-          const beforeNextDue = task.nextDue || null;
-          const beforeError = task.repeatError || null;
-          const normalized = window.HomeRecurrence.ensureTaskNextDue(task, today);
-          if ((beforeNextDue !== (normalized.nextDue || null)) || (beforeError !== (normalized.repeatError || null)) || JSON.stringify(task.repeat || null) !== JSON.stringify(normalized.repeat || null)) {
-            await HomeDB.tasks.put(normalized);
-            fixedCount++;
-          }
-        }
-
-        const todayPlan = await HomeDB.dailyPlans.get(today);
-        if (!todayPlan || !todayPlan.tasks || todayPlan.tasks.length < 3 || todayPlan.tasks.some(t => !t.title || typeof t.duration !== 'number')) {
-          await HomeDB.dailyPlans.del(today);
-        }
-
-        const tomorrow = window.HomeRecurrence.addDaysKey(today, 1);
-        await window.HomeScheduler.regenerateFuturePlans(tomorrow, 35);
-
-        await renderPlan();
-        await renderWeekOverview(0);
-        const msg = fixedCount > 0 ? `Plan neu generiert (${fixedCount} Aufgabe(n) korrigiert)` : 'Plan wurde neu generiert!';
-        showToast(msg);
-      }
-    }
-  };
+async function exportData() {
+  const data = await HomeDB.snapshot();
+  const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), data })], {
+    type: 'application/json'
+  });
+  const link = el('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'homeorganizer-' + todayKey() + '.json';
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
-
-function openHelpSheet(){
-  const b=$('#help-backdrop');
-  const s=$('#help-sheet');
-  if(!b||!s) return;
-  const previouslyFocused=document.activeElement;
-  b.classList.add('open');
-  b.setAttribute('aria-hidden','false');
-  s.classList.add('open');
-  s.setAttribute('aria-hidden','false');
-  const close=()=>{
-    s.classList.remove('open');
-    s.setAttribute('aria-hidden','true');
-    b.classList.remove('open');
-    b.setAttribute('aria-hidden','true');
-    document.removeEventListener('keydown', onKeyDown);
-    if(previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
-  };
-  const onKeyDown=(e)=>{
-    if(e.key==='Escape'){e.preventDefault();close();return;}
-  };
-  document.addEventListener('keydown', onKeyDown);
-  b.onclick=(e)=>{if(e.target===b) close();};
-  const closeBtn=$('#help-close');
-  if(closeBtn) closeBtn.onclick=close;
-  const first=s.querySelector('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])');
-  if(first) first.focus();
-}
-
-let tutorialIndex = 0;
-function setTutorialSlide(nextIndex){
-  const slides = document.getElementById('tutorial-slides');
-  const dots = document.getElementById('tutorial-dots');
-  const back = document.getElementById('tutorial-back');
-  const next = document.getElementById('tutorial-next');
-  if(!slides || !dots || !back || !next) return;
-  tutorialIndex = Math.max(0, Math.min(2, nextIndex));
-  slides.style.transform = `translateX(${-tutorialIndex * 100}%)`;
-  Array.from(dots.querySelectorAll('.tutorial__dot')).forEach((d, i) => d.classList.toggle('active', i === tutorialIndex));
-  back.disabled = tutorialIndex === 0;
-  next.textContent = tutorialIndex === 2 ? 'Fertig' : 'Weiter';
-}
-
-function openTutorial(){
-  const b=$('#tutorial-backdrop');
-  const t=$('#tutorial');
-  if(!b||!t) return;
-  const help=$('#gesture-help');
-  if(help) help.hidden = true;
-  const previouslyFocused=document.activeElement;
-  b.classList.add('open');
-  b.setAttribute('aria-hidden','false');
-  t.classList.add('open');
-  t.setAttribute('aria-hidden','false');
-  setTutorialSlide(0);
-  const close=(markSeen)=>{
-    t.classList.remove('open');
-    t.setAttribute('aria-hidden','true');
-    b.classList.remove('open');
-    b.setAttribute('aria-hidden','true');
-    document.removeEventListener('keydown', onKeyDown);
-    if(markSeen){
-      localStorage.setItem('onboardingSeen','1');
-      localStorage.setItem('gestureHelpDismissed','1');
-    }
-    if(previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
-  };
-  const onKeyDown=(e)=>{
-    if(e.key==='Escape'){e.preventDefault();close(false);return;}
-  };
-  document.addEventListener('keydown', onKeyDown);
-  b.onclick=(e)=>{if(e.target===b) close(false);};
-  const skip=$('#tutorial-skip');
-  const back=$('#tutorial-back');
-  const next=$('#tutorial-next');
-  if(skip) skip.onclick=()=>close(true);
-  if(back) back.onclick=()=>setTutorialSlide(tutorialIndex-1);
-  if(next) next.onclick=()=>{
-    if(tutorialIndex>=2) close(true);
-    else setTutorialSlide(tutorialIndex+1);
-  };
-  const first=t.querySelector('button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])');
-  if(first) first.focus();
-}
-
-function showTutorialIfNeeded(){
-  const seen = localStorage.getItem('onboardingSeen') === '1';
-  if(!seen) openTutorial();
-}
-
-function downloadJSON(filename, obj){
-  const blob=new Blob([JSON.stringify(obj,null,2)],{type:'application/json'});
-  const url=URL.createObjectURL(blob);
-  const a=document.createElement('a');
-  a.href=url;
-  a.download=filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(()=>URL.revokeObjectURL(url),1000);
-}
-
-async function exportData(){
-  const payload={
-    exportedAt:new Date().toISOString(),
-    data:{
-      tasks: await HomeDB.tasks.list(),
-      dailyPlans: await HomeDB.dailyPlans.list(),
-      streaks: await HomeDB.streaks.list(),
-      settings: await HomeDB.settings.list(),
-      learningPatterns: await HomeDB.learningPatterns.list(),
-      taskSwaps: await HomeDB.taskSwaps.list()
-    }
-  };
-  downloadJSON(`cleanhome-export-${todayKey()}.json`, payload);
-  showToast('Export erstellt');
-}
-
-async function importData(file){
-  const text = await file.text();
+async function importData(file) {
   let json;
-  try { json = JSON.parse(text); } catch { throw new Error('Ungültige JSON-Datei'); }
-  const data = json && json.data ? json.data : json;
-  if (!data || typeof data !== 'object') throw new Error('Ungültiges Datenformat');
-
-  await HomeDB.taskSwaps.clear();
-  await HomeDB.learningPatterns.clear();
-  await HomeDB.dailyPlans.clear();
-  await HomeDB.tasks.clear();
-  await HomeDB.settings.clear();
-  await HomeDB.streaks.clear();
-
-  const tasks = Array.isArray(data.tasks) ? data.tasks : [];
-  for (const t of tasks) await HomeDB.tasks.put(t);
-  const dailyPlans = Array.isArray(data.dailyPlans) ? data.dailyPlans : [];
-  for (const p of dailyPlans) await HomeDB.dailyPlans.put(p);
-  const streaks = Array.isArray(data.streaks) ? data.streaks : [];
-  for (const st of streaks) await HomeDB.streaks.put(st);
-  const settings = Array.isArray(data.settings) ? data.settings : [];
-  for (const s of settings) await HomeDB.settings.put(s);
-  const learningPatterns = Array.isArray(data.learningPatterns) ? data.learningPatterns : [];
-  for (const lp of learningPatterns) await HomeDB.learningPatterns.add(lp);
-  const swaps = Array.isArray(data.taskSwaps) ? data.taskSwaps : [];
-  for (const sw of swaps) await HomeDB.taskSwaps.add(sw);
+  try {
+    json = JSON.parse(await file.text());
+  } catch {
+    throw Error('Ungültige JSON-Datei.');
+  }
+  const data = json?.data ?? json;
+  const validTask = (t) =>
+    Number.isSafeInteger(t?.id) &&
+    t.id > 0 &&
+    typeof t.title === 'string' &&
+    t.title.trim() &&
+    Number.isFinite(t.duration) &&
+    t.duration > 0;
+  if (
+    !Array.isArray(data?.tasks) ||
+    !data.tasks.every(validTask) ||
+    !['dailyPlans', 'settings', 'learningPatterns', 'streaks', 'taskSwaps'].every(
+      (name) => data[name] === undefined || Array.isArray(data[name])
+    )
+  ) {
+    throw Error('Die Datei enthält keine gültige Aufgabensicherung.');
+  }
+  for (const task of data.tasks) {
+    if (task.repeat != null && typeof task.repeat.kind !== 'string') throw Error('Ungültige Wiederholung.');
+    HomeRecurrence.normalizeRepeatConfig(task.repeat);
+  }
+  for (const plan of data.dailyPlans || []) {
+    if (
+      !HomeRecurrence.isDateKey(plan?.date) ||
+      !Array.isArray(plan.tasks) ||
+      !plan.tasks.every((t) => validTask(t) || t?.id < 0)
+    )
+      throw Error('Ungültiger Tagesplan.');
+  }
+  if (
+    !(data.settings || []).every((s) => typeof s?.key === 'string') ||
+    !(data.streaks || []).every((s) => typeof s?.id === 'string' && Number.isInteger(s.count) && s.count >= 0)
+  )
+    throw Error('Ungültige Einstellungen oder Serie.');
+  if (!data.settings?.some((setting) => setting.key === 'availability')) {
+    data.settings ||= [];
+    data.settings.push(defaultAvailability);
+  }
+  try {
+    await HomeDB.replace(data);
+  } catch {
+    throw Error('Sicherung konnte nicht übernommen werden. Bestehende Daten bleiben erhalten.');
+  }
 }
-function openTaskModal(taskToEdit = null){
-  const m=$('#task-modal');
-  const b=$('#modal-backdrop');
-  if(!m||!b) return;
 
-  const titleEl = $('#task-modal-title');
-  if (titleEl) titleEl.textContent = taskToEdit ? 'Aufgabe bearbeiten' : 'Neue Aufgabe';
-
-  const previouslyFocused=document.activeElement;
-  b.classList.add('open');
-  b.setAttribute('aria-hidden','false');
-  m.classList.add('open');
-  m.setAttribute('aria-hidden','false');
-  const close=()=>{
-    m.classList.remove('open');
-    m.setAttribute('aria-hidden','true');
-    b.classList.remove('open');
-    b.setAttribute('aria-hidden','true');
-    document.removeEventListener('keydown', onKeyDown);
-    if(previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
-  };
-  const getFocusable=()=>{
-    const selectors='button,[href],input,select,textarea,[tabindex]:not([tabindex="-1"])';
-    return Array.from(m.querySelectorAll(selectors)).filter(el=>!el.hasAttribute('disabled') && !el.getAttribute('aria-hidden'));
-  };
-  const onKeyDown=(e)=>{
-    if(e.key!=='Tab') return;
-    const focusable=getFocusable();
-    if(!focusable.length) return;
-    const first=focusable[0];
-    const last=focusable[focusable.length-1];
-    if(e.shiftKey && document.activeElement===first){e.preventDefault();last.focus();return;}
-    if(!e.shiftKey && document.activeElement===last){e.preventDefault();first.focus();return;}
-  };
-  document.addEventListener('keydown', onKeyDown);
-  $('#task-cancel').onclick=close;
-  const titleInput=$('#task-title');
-  const durationSelect = $('#task-duration');
-  const repeatSelect = $('#task-repeat');
-  const startGroup = $('#repeat-start-group');
-  const startDateInput = $('#task-start-date');
-  const weekdaysGroup = $('#repeat-weekdays-group');
-  const weekdayButtons = Array.from(m.querySelectorAll('.weekday-chip'));
-  const monthdayGroup = $('#repeat-monthday-group');
-  const monthdayInput = $('#task-monthday');
-  const customGroup = $('#repeat-custom-group');
-  const customEveryInput = $('#task-custom-every');
-  const customUnitSelect = $('#task-custom-unit');
-  const previewGroup = $('#repeat-preview-group');
-  const previewEl = $('#repeat-preview');
-
-  const today = todayKey();
-
-  // Reset / Set Initial Values
-  if (titleInput) {
-    titleInput.value = taskToEdit ? taskToEdit.title : '';
-    titleInput.focus();
-  }
-  if (durationSelect) durationSelect.value = taskToEdit ? String(taskToEdit.duration) : '30';
-  if (repeatSelect) {
-    if (!taskToEdit || !taskToEdit.repeat || taskToEdit.repeat.kind === 'none') {
-      repeatSelect.value = 'none';
-    } else {
-      const r = taskToEdit.repeat;
-      if (r.kind === 'weekly') {
-        if (r.intervalWeeks === 1) {
-          repeatSelect.value = r.daysOfWeek && r.daysOfWeek.length > 1 ? 'multi_week' : 'weekly';
-        } else if (r.intervalWeeks === 2) {
-          repeatSelect.value = 'biweekly';
-        } else {
-          repeatSelect.value = 'custom';
-        }
-      } else if (r.kind === 'monthly' && r.intervalMonths === 1) {
-        repeatSelect.value = 'monthly';
-      } else if (r.kind === 'quarterly') {
-        repeatSelect.value = 'quarterly';
-      } else if (r.kind === 'halfyear') {
-        repeatSelect.value = 'halfyear';
-      } else if (r.kind === 'yearly') {
-        repeatSelect.value = 'yearly';
-      } else {
-        repeatSelect.value = 'custom';
-      }
-    }
-  }
-
-  if (startDateInput) startDateInput.value = taskToEdit && taskToEdit.repeat && taskToEdit.repeat.startDate ? taskToEdit.repeat.startDate : today;
-  if (monthdayInput) monthdayInput.value = taskToEdit && taskToEdit.repeat && taskToEdit.repeat.dayOfMonth ? taskToEdit.repeat.dayOfMonth : '';
-  if (customEveryInput) {
-    if (taskToEdit && taskToEdit.repeat && taskToEdit.repeat.kind === 'custom') {
-      customEveryInput.value = taskToEdit.repeat.every || '';
-    } else if (taskToEdit && taskToEdit.repeat && taskToEdit.repeat.kind === 'weekly') {
-      customEveryInput.value = taskToEdit.repeat.intervalWeeks || '';
-    } else if (taskToEdit && taskToEdit.repeat && taskToEdit.repeat.kind === 'monthly') {
-      customEveryInput.value = taskToEdit.repeat.intervalMonths || '';
-    } else {
-      customEveryInput.value = '';
-    }
-  }
-  if (customUnitSelect) {
-    if (taskToEdit && taskToEdit.repeat && taskToEdit.repeat.kind === 'custom') {
-      customUnitSelect.value = taskToEdit.repeat.unit || 'day';
-    } else if (taskToEdit && taskToEdit.repeat && taskToEdit.repeat.kind === 'weekly') {
-      customUnitSelect.value = 'week';
-    } else if (taskToEdit && taskToEdit.repeat && taskToEdit.repeat.kind === 'monthly') {
-      customUnitSelect.value = 'month';
-    } else {
-      customUnitSelect.value = 'day';
-    }
-  }
-
-  weekdayButtons.forEach(btn => {
-    const dow = parseInt(btn.dataset.dow, 10);
-    const isSelected = taskToEdit && taskToEdit.repeat && taskToEdit.repeat.daysOfWeek && taskToEdit.repeat.daysOfWeek.includes(dow);
-    btn.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-  });
-
-  const clearError = (input) => {
-    if (!input) return;
-    input.classList.remove('input-field--error');
-    input.removeAttribute('aria-invalid');
-    const group = input.closest('.input-group');
-    const msg = group ? group.querySelector('.input-error-message[data-for="' + input.id + '"]') : null;
-    if (msg) msg.remove();
-  };
-  const setError = (input, message) => {
-    if (!input) return;
-    input.classList.add('input-field--error');
-    input.setAttribute('aria-invalid', 'true');
-    const group = input.closest('.input-group');
-    if (!group) return;
-    let msg = group.querySelector('.input-error-message[data-for="' + input.id + '"]');
-    if (!msg) {
-      msg = document.createElement('span');
-      msg.className = 'input-error-message';
-      msg.dataset.for = input.id;
-      group.appendChild(msg);
-    }
-    msg.textContent = message;
-  };
-
-  const getSelectedDays = () => weekdayButtons.filter(b => b.getAttribute('aria-pressed') === 'true').map(b => parseInt(b.dataset.dow, 10)).filter(Number.isFinite).sort((a, c) => a - c);
-  const ensureDefaultWeekday = () => {
-    if (!weekdayButtons.length) return;
-    const anySelected = weekdayButtons.some(b => b.getAttribute('aria-pressed') === 'true');
-    if (anySelected) return;
-    const dow = window.HomeRecurrence && typeof window.HomeRecurrence.weekdayIndexMonday0 === 'function' ? window.HomeRecurrence.weekdayIndexMonday0(today) : 0;
-    const btn = weekdayButtons.find(b => parseInt(b.dataset.dow, 10) === dow);
-    if (btn) btn.setAttribute('aria-pressed', 'true');
-  };
-
-  const buildRepeatInput = () => {
-    if (!repeatSelect) return null;
-    const mode = repeatSelect.value;
-    if (mode === 'none') return { kind: 'none' };
-    const startDate = startDateInput && startDateInput.value ? startDateInput.value : today;
-    const time = null;
-    if (mode === 'multi_week') return { kind: 'weekly', startDate, time, daysOfWeek: getSelectedDays(), intervalWeeks: 1 };
-    if (mode === 'weekly') return { kind: 'weekly', startDate, time, daysOfWeek: getSelectedDays(), intervalWeeks: 1 };
-    if (mode === 'biweekly') return { kind: 'weekly', startDate, time, daysOfWeek: getSelectedDays(), intervalWeeks: 2 };
-    if (mode === 'monthly') return { kind: 'monthly', startDate, time, dayOfMonth: monthdayInput && monthdayInput.value ? parseInt(monthdayInput.value, 10) : null, intervalMonths: 1 };
-    if (mode === 'quarterly') return { kind: 'quarterly', startDate, time };
-    if (mode === 'halfyear') return { kind: 'halfyear', startDate, time };
-    if (mode === 'yearly') return { kind: 'yearly', startDate, time };
-    if (mode === 'custom') {
-      const unit = customUnitSelect ? customUnitSelect.value : 'day';
-      const every = customEveryInput && customEveryInput.value ? parseInt(customEveryInput.value, 10) : null;
-      const base = { kind: 'custom', startDate, time, unit, every };
-      if (unit === 'week') return { ...base, daysOfWeek: getSelectedDays() };
-      if (unit === 'month') return { ...base, dayOfMonth: monthdayInput && monthdayInput.value ? parseInt(monthdayInput.value, 10) : null };
-      return base;
-    }
-    return { kind: 'none' };
-  };
-
-  const updatePreview = () => {
-    if (!previewEl || !previewGroup || !repeatSelect) return;
-    const mode = repeatSelect.value;
-    previewGroup.hidden = mode === 'none';
-    if (mode === 'none') {
-      previewEl.textContent = '—';
-      return;
-    }
-    if (!window.HomeRecurrence) {
-      previewEl.textContent = '—';
-      return;
-    }
+function initActions() {
+  $('#add-task').onclick = () => openTaskModal();
+  $('#theme-toggle').onchange = async (event) => {
+    const value = event.target.checked ? 'dark' : 'light';
+    setTheme(value);
     try {
-      const normalized = window.HomeRecurrence.normalizeRepeatConfig(buildRepeatInput());
-      const next = window.HomeRecurrence.nextDueOnOrAfter(today, normalized);
-      const fmt = window.HomeRecurrence.formatGermanDateTime;
-      const dueStr = next ? (fmt ? fmt(next, normalized.time) : next) : '—';
-    const duration = parseInt($('#task-duration').value, 10) || 0;
-    previewEl.textContent = `nächster Termin am ${dueStr} • ${duration} min`;
-  } catch (e) {
-      previewEl.textContent = e && e.message ? e.message : 'Ungültiges Intervall';
+      await HomeDB.settings.put({ key: 'theme', value });
+    } catch {
+      setTheme(value === 'light' ? 'dark' : 'light');
+      showToast('Darstellung konnte nicht gespeichert werden.');
     }
   };
-
-  const updateRepeatUI = () => {
-    if (!repeatSelect) return;
-    const mode = repeatSelect.value;
-    if (startGroup) startGroup.hidden = mode === 'none';
-    if (weekdaysGroup) weekdaysGroup.hidden = !(mode === 'multi_week' || mode === 'weekly' || mode === 'biweekly' || (mode === 'custom' && customUnitSelect && customUnitSelect.value === 'week'));
-    if (monthdayGroup) monthdayGroup.hidden = !(mode === 'monthly' || (mode === 'custom' && customUnitSelect && customUnitSelect.value === 'month'));
-    if (customGroup) customGroup.hidden = mode !== 'custom';
-    if (mode === 'weekly' || mode === 'biweekly') ensureDefaultWeekday();
-    updatePreview();
+  $('#open-help').onclick = () => showSheet('#help-backdrop');
+  $('#restart-tutorial').onclick = openTutorial;
+  $('#export-data').onclick = () => exportData().catch(() => showToast('Export fehlgeschlagen.'));
+  $('#import-data').onclick = () => $('#import-file').click();
+  $('#import-file').onchange = async (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (
+      !file ||
+      !(await confirmAction(
+        'Daten ersetzen?',
+        'Die Sicherung ersetzt alle lokalen Aufgaben und den Verlauf.',
+        'Importieren'
+      ))
+    )
+      return;
+    try {
+      await importData(file);
+      await ensureDefaults();
+      day = null;
+      await ensureDayRollover();
+      showToast('Daten importiert.');
+    } catch (error) {
+      showToast('Import fehlgeschlagen. ' + error.message);
+    }
   };
-
-  weekdayButtons.forEach(btn => {
-    btn.onclick = () => {
-      const isSingleMode = repeatSelect && (repeatSelect.value === 'weekly' || repeatSelect.value === 'biweekly');
-      const pressed = btn.getAttribute('aria-pressed') === 'true';
-      if (isSingleMode) {
-        weekdayButtons.forEach(b => b.setAttribute('aria-pressed', 'false'));
-        btn.setAttribute('aria-pressed', 'true');
-      } else {
-        btn.setAttribute('aria-pressed', pressed ? 'false' : 'true');
-      }
-      updatePreview();
-    };
-  });
-  if (repeatSelect) repeatSelect.onchange = () => updateRepeatUI();
-  if (durationSelect) durationSelect.onchange = () => updatePreview();
-  if (customUnitSelect) customUnitSelect.onchange = () => updateRepeatUI();
-  if (startDateInput) startDateInput.onchange = () => updatePreview();
-  if (monthdayInput) monthdayInput.oninput = () => updatePreview();
-  if (customEveryInput) customEveryInput.oninput = () => updatePreview();
-  updateRepeatUI();
-
-  $('#task-form').onsubmit=async(e)=>{
-    e.preventDefault();
-    clearError(titleInput);
-    clearError(durationSelect);
-    if (repeatSelect) clearError(repeatSelect);
-    clearError(startDateInput);
-    clearError(monthdayInput);
-    clearError(customEveryInput);
-    clearError(customUnitSelect);
-
-    const title=$('#task-title').value.trim();
-    const duration=parseInt($('#task-duration').value,10);
-    if(!title){setError(titleInput,'Titel ist erforderlich');return;}
-    if(!duration){setError(durationSelect,'Dauer ist erforderlich');return;}
-
-    const repeatInput = buildRepeatInput();
-    let task = { title, duration };
-    if (repeatInput && repeatInput.kind && repeatInput.kind !== 'none') {
-      if (!startDateInput || !startDateInput.value) { setError(startDateInput,'Startdatum ist erforderlich'); return; }
-      try {
-        const normalized = window.HomeRecurrence ? window.HomeRecurrence.normalizeRepeatConfig(repeatInput) : repeatInput;
-        if ((repeatSelect.value === 'weekly' || repeatSelect.value === 'biweekly') && normalized.kind === 'weekly' && normalized.daysOfWeek.length !== 1) {
-          showToast('Bitte genau einen Wochentag auswählen');
-          return;
-        }
-        const nextDue = window.HomeRecurrence ? window.HomeRecurrence.nextDueOnOrAfter(today, normalized) : null;
-        task = { ...task, repeat: normalized, nextDue, lastCompletedDue: taskToEdit ? taskToEdit.lastCompletedDue : null };
-      } catch (err) {
-        showToast(err && err.message ? err.message : 'Ungültiges Intervall');
-        return;
-      }
+  $('#danger-reset').onclick = async () => {
+    if (
+      !(await confirmAction(
+        'Alle Daten zurücksetzen?',
+        'Aufgaben, Verlauf und Einstellungen werden endgültig gelöscht.',
+        'Zurücksetzen'
+      ))
+    )
+      return;
+    try {
+      await HomeDB.replace({});
+      for (const key of ['onboardingSeen', 'gestureHelpDismissed', 'lastSeenDate', 'homeorganizer.tab'])
+        localStorage.removeItem(key);
+      location.reload();
+    } catch {
+      showToast('Zurücksetzen fehlgeschlagen.');
     }
-
-    if (taskToEdit) {
-      task.id = taskToEdit.id;
-      await HomeDB.tasks.put(task);
-    } else {
-      await HomeDB.tasks.add(task);
-    }
-    await renderTasks();
-    if(window.HomeScheduler&&typeof window.HomeScheduler.regenerateFuturePlans==='function'&&window.HomeRecurrence){
-      const tomorrow=window.HomeRecurrence.addDaysKey(todayKey(),1);
-      await window.HomeScheduler.regenerateFuturePlans(tomorrow);
-    }
-    close();
   };
-}
-async function renderStats(){
-  const c=$('#stats-container');if(!c)return;c.innerHTML='';
-
-  const plan=await getOrFixTodayPlan();
-  const total=Math.max(3,plan.tasks.length);
-  const done=plan.tasks.filter(t=>t.status==='done').length;
-  const allPlans=await HomeDB.dailyPlans.list();
-  const allTimeDone=allPlans.reduce((s,p)=>s+(p.tasks||[]).filter(x=>x.status==='done').length,0);
-  const streak=await getStreak();
-
-  const weekdays=window.HomeStats?await window.HomeStats.weekdayDistribution():null;
-  const difficulty=window.HomeStats?await window.HomeStats.difficultyDistribution():null;
-  const trend=window.HomeStats?await window.HomeStats.weeklyTrend():null;
-  const fixedfree=window.HomeStats?await window.HomeStats.fixedVsFree():null;
-  const timeDist=window.HomeStats?await window.HomeStats.timeOfDayDistribution():null;
-
-  function sc(title){
-    const card=el('div','stats-card');
-    const header=el('div','stats-card__header');
-    const t=el('div','stats-card__title');t.textContent=title;
-    header.append(t);
-    card.append(header);
-    const body=el('div','stats-card__chart');
-    card.append(body);
-    return {card,header,body};
-  }
-
-  function addMeta(card,text){
-    const m=el('div','stats-card__meta');m.textContent=text;
-    card.append(m);
-  }
-
-  function addTotal(header,text){
-    const tot=el('span','stats-card__total');tot.textContent=text;
-    header.append(tot);
-  }
-
-  function renderBars(container,bars,opt={}){
-    const wrap=el('div','chart-bars'+(opt.timeClass?' chart-bars--time':''));
-    for(const b of bars){
-      const col=el('div','chart-bar'+(opt.timeClass?' chart-bar--time':''));
-      const fill=el('div','chart-bar__fill');
-      fill.style.height=Math.max(b.pct||1,4)+'%';
-      if(b.isBest)fill.classList.add('chart-bar__fill--best');
-      if(b.isCurrent)fill.classList.add('chart-bar__fill--current');
-      col.append(fill);
-      if(opt.showVal!==false){
-        const val=el('div','chart-bar__value');val.textContent=String(b.value);
-        col.append(val);
-      }
-      const lbl=el('div','chart-bar__label');
-      if(opt.labels&&opt.labels[b.label])lbl.textContent=opt.labels[b.label];
-      else lbl.textContent=opt.labelShort?b.labelShort:b.label;
-      col.append(lbl);
-      wrap.append(col);
+  $('#repair-plan').onclick = async () => {
+    if (
+      !(await confirmAction(
+        'Plan reparieren?',
+        'Die App plant ab heute neu. Erledigte Aufgaben und die bisherigen Tauschaktionen bleiben erhalten.',
+        'Reparieren',
+        false
+      ))
+    )
+      return;
+    try {
+      await HomeScheduler.regenerateFuturePlans(todayKey(), 35);
+      showToast('Plan repariert.');
+    } catch {
+      showToast('Plan konnte nicht repariert werden.');
     }
-    container.append(wrap);
+  };
+  $('#week-prev').onclick = () => navigateWeek(-1);
+  $('#week-next').onclick = () => navigateWeek(1);
+  const grid = $('#week-grid');
+  let touch;
+  grid.ontouchstart = (event) => {
+    touch = event.touches.length === 1 ? event.touches[0] : null;
+  };
+  grid.ontouchcancel = () => {
+    touch = null;
+  };
+  grid.ontouchend = (event) => {
+    if (!touch) return;
+    const dx = event.changedTouches[0].clientX - touch.clientX;
+    const dy = event.changedTouches[0].clientY - touch.clientY;
+    if (Math.abs(dx) > Math.max(50, Math.abs(dy))) navigateWeek(dx < 0 ? 1 : -1);
+    touch = null;
+  };
+  const viewport = window.visualViewport;
+  function fitSheet() {
+    document.documentElement.style.setProperty('--visible-height', viewport.height + 'px');
+    document.documentElement.style.setProperty(
+      '--keyboard',
+      Math.max(0, innerHeight - viewport.height - viewport.offsetTop) + 'px'
+    );
+    if (document.activeElement?.matches('dialog input'))
+      document.activeElement.scrollIntoView({ block: 'nearest' });
   }
-
-  function renderDonut(container,segments){
-    const wrap=el('div','chart-donut-wrapper');
-    const svgWrap=el('div','chart-donut');
-    const total=segments.reduce((s,seg)=>s+seg.value,0)||1;
-    const circumference=2*Math.PI*38;
-    const cx=50,cy=50,r=38,strokeW=16;
-    let offset=0;
-    const ns='http://www.w3.org/2000/svg';
-    const svg=document.createElementNS(ns,'svg');
-    svg.setAttribute('viewBox','0 0 100 100');
-    const bg=document.createElementNS(ns,'circle');
-    bg.setAttribute('cx',String(cx));bg.setAttribute('cy',String(cy));
-    bg.setAttribute('r',String(r));bg.setAttribute('fill','none');
-    bg.setAttribute('stroke','var(--border-color)');bg.setAttribute('stroke-width',String(strokeW));
-    svg.append(bg);
-    for(const seg of segments){
-      if(seg.value===0)continue;
-      const pct=seg.value/total;
-      const dash=pct*circumference;
-      const circle=document.createElementNS(ns,'circle');
-      circle.setAttribute('cx',String(cx));circle.setAttribute('cy',String(cy));
-      circle.setAttribute('r',String(r));circle.setAttribute('fill','none');
-      circle.setAttribute('stroke',seg.color);
-      circle.setAttribute('stroke-width',String(strokeW));
-      circle.setAttribute('stroke-dasharray',dash+' '+(circumference-dash));
-      circle.setAttribute('stroke-dashoffset',String(-offset));
-      circle.setAttribute('transform','rotate(-90 50 50)');
-      svg.append(circle);
-      offset+=dash;
-    }
-    svgWrap.append(svg);
-    wrap.append(svgWrap);
-    const legend=el('div','chart-legend');
-    for(const seg of segments){
-      const item=el('div','chart-legend__item');
-      const dot=el('span','chart-legend__dot');dot.style.background=seg.color;
-      const lbl=el('span','');lbl.textContent=seg.label;
-      const pct=el('span','chart-legend__pct');pct.textContent=seg.pct+'%';
-      item.append(dot,lbl,pct);
-      legend.append(item);
-    }
-    wrap.append(legend);
-    container.append(wrap);
-  }
-
-  function renderStacked(container,bars){
-    const wrap=el('div','chart-stacked');
-    for(const b of bars){
-      const col=el('div','chart-stacked__bar');
-      const fixedH=Math.max(b.fixed/(b.fixed+b.free||1)*(b.pct||1)||0,2);
-      const freeH=Math.max(b.free/(b.fixed+b.free||1)*(b.pct||1)||0,2);
-      const fixedBar=el('div','chart-stacked__segment chart-stacked__segment--fixed');
-      fixedBar.style.height=Math.round(fixedH)+'%';
-      if(b.isCurrent)fixedBar.style.boxShadow='0 0 0 1px var(--accent-primary)';
-      const freeBar=el('div','chart-stacked__segment chart-stacked__segment--free');
-      freeBar.style.height=Math.round(freeH)+'%';
-      if(b.isCurrent)freeBar.style.boxShadow='0 0 0 1px var(--accent-secondary)';
-      col.append(fixedBar,freeBar);
-      const lbl=el('div','chart-stacked__label');lbl.textContent=b.label;
-      col.append(lbl);
-      wrap.append(col);
-    }
-    container.append(wrap);
-  }
-
-  /* Karte 1: Basis-Stats */
-  (()=>{
-    const {card,header,body}=sc('Übersicht');
-    body.style.display='flex';
-    body.style.flexDirection='column';
-    body.style.alignItems='center';
-    body.style.gap='var(--space-md)';
-    body.style.padding='var(--space-md) 0';
-    body.style.textAlign='center';
-    const rows=[
-      {label:'Heute erledigt',value:done+' / '+total},
-      {label:'Insgesamt erledigt',value:String(allTimeDone)},
-      {label:'Serie',value:String(streak.count||0)+' Tage'}
-    ];
-    for(const row of rows){
-      const d=el('div','');
-      d.style.display='flex';
-      d.style.flexDirection='column';
-      d.style.alignItems='center';
-      d.style.gap='4px';
-      const v=el('div','');v.style.fontSize='var(--text-2xl)';v.style.fontWeight='var(--font-black)';v.style.fontFamily='var(--font-display)';v.style.color='var(--accent-primary)';v.style.lineHeight='1.1';v.textContent=row.value;
-      const l=el('div','');l.style.fontSize='var(--text-sm)';l.style.color='var(--text-secondary)';l.textContent=row.label;
-      d.append(v,l);
-      body.append(d);
-    }
-    c.append(card);
-  })();
-
-  /* Karte 2: Wochentage */
-  if(weekdays){
-    const {card,header,body}=sc('Wochentage');
-    addTotal(header,String(weekdays.total)+' ges.');
-    renderBars(body,weekdays.bars);
-    if(weekdays.bestDay)addMeta(card,'Bester Tag: '+weekdays.bestDay);
-    c.append(card);
-  }
-
-  /* Karte 3: Nach Dauer */
-  if(difficulty){
-    const {card,header,body}=sc('Nach Dauer');
-    addTotal(header,String(difficulty.total)+' ges.');
-    renderDonut(body,difficulty.segments);
-    c.append(card);
-  }
-
-  /* Karte 4: Wöchentlicher Trend */
-  if(trend){
-    const {card,header,body}=sc('Trend (8 Wochen)');
-    addTotal(header,String(trend.total)+' ges.');
-    renderBars(body,trend.bars,{labels:{}});
-    c.append(card);
-  }
-
-  /* Karte 5: Fixed vs Frei */
-  if(fixedfree){
-    const {card,header,body}=sc('Fixed vs Frei');
-    addTotal(header,String(fixedfree.totalFixed+fixedfree.totalFree)+' ges.');
-    renderStacked(body,fixedfree.bars);
-    const meta=el('div','stats-card__meta');meta.textContent='Grün = Fixed · Hell = Frei';
-    card.append(meta);
-    c.append(card);
-  }
-
-  /* Karte 6: Tageszeit */
-  if(timeDist){
-    const {card,header,body}=sc('Tageszeit');
-    addTotal(header,String(timeDist.total)+' ges.');
-    renderBars(body,timeDist.bars,{timeClass:true,labelShort:true});
-    if(timeDist.bestBlock)addMeta(card,'Beste Zeit: '+timeDist.bestBlock);
-    c.append(card);
+  if (viewport) {
+    viewport.addEventListener('resize', fitSheet);
+    viewport.addEventListener('scroll', fitSheet);
+    fitSheet();
   }
 }
-var currentBlockOffset=0;
-var MAX_BLOCK_PAST=10;
-var MAX_BLOCK_FUTURE=10;
-var MAX_DISPLAY_TASKS=6;
 
-function getWeekNumber(dateKey){
-  var d=new Date(dateKey+'T12:00:00.000Z');
-  var start=new Date(Date.UTC(d.getUTCFullYear(),0,1));
-  var diff=(d-start)/86400000;
-  return Math.ceil((diff+((start.getUTCDay()+6)%7+1))/7);
-}
-
-function formatDayRange(firstKey,lastKey){
-  var firstFmt=window.HomeRecurrence?window.HomeRecurrence.formatGermanDate(firstKey):firstKey;
-  var lastFmt=window.HomeRecurrence?window.HomeRecurrence.formatGermanDate(lastKey):lastKey;
-  if(firstFmt===lastFmt)return firstFmt;
-  return firstFmt+' - '+lastFmt;
-}
-
-function getKwLabel(firstKey,lastKey){
-  var kw1=getWeekNumber(firstKey);
-  var kw2=getWeekNumber(lastKey);
-  if(kw1===kw2)return 'KW '+kw1;
-  return 'KW '+kw1+' / '+kw2;
-}
-
-async function getOrGeneratePlansForDates(dateKeys){
-  var entries=await HomeDB.dailyPlans.list();
-  var map=new Map();
-  for(var i=0;i<entries.length;i++){
-    if(entries[i]&&entries[i].date)map.set(entries[i].date,entries[i]);
-  }
-  var ensured=false;
-  for(var i=0;i<dateKeys.length;i++){
-    var dateKey=dateKeys[i];
-    if(map.has(dateKey))continue;
-    try{
-      if(!ensured&&window.HomeScheduler&&typeof window.HomeScheduler.ensurePlansForDays==='function'){
-        await window.HomeScheduler.ensurePlansForDays(35);
-        ensured=true;
-      }
-      var plan=await HomeDB.dailyPlans.get(dateKey);
-      if(plan)map.set(dateKey,plan);
-    }catch(e){}
+let weekOffset = 0;
+async function getOrGeneratePlansForDates(dates) {
+  const end = dates.at(-1);
+  const days = HomeRecurrence.daysBetween(todayKey(), end) + 1;
+  const plans = await HomeDB.dailyPlans.list(IDBKeyRange.bound(dates[0], end));
+  const map = new Map(plans.map((plan) => [plan.date, plan]));
+  if (days > 0 && dates.some((date) => date >= todayKey() && !map.has(date))) {
+    for (const [date, plan] of await HomeScheduler.ensurePlansForDays(days)) map.set(date, plan);
   }
   return map;
 }
 
-function showDayModal(dateKey){
-  var b=$('#day-modal-backdrop');
-  var m=$('#day-modal');
-  if(!b||!m)return;
-  var titleEl=$('#day-modal-title');
-  var bodyEl=$('#day-modal-body');
-  if(!titleEl||!bodyEl)return;
-
-  var formattedDate=window.HomeRecurrence?window.HomeRecurrence.formatGermanDate(dateKey):dateKey;
-  var dayNames=['Mo','Di','Mi','Do','Fr','Sa','So'];
-  var d=new Date(dateKey+'T12:00:00.000Z');
-  var jsDay=d.getUTCDay();
-  var dwIndex=(jsDay+6)%7;
-  var dwName=dayNames[dwIndex]||'';
-  titleEl.textContent=dwName+' '+formattedDate;
-
-  HomeDB.dailyPlans.get(dateKey).then(function(plan){
-    bodyEl.innerHTML='';
-    var dayTasks=[];
-    if(plan&&plan.tasks){
-      for(var i=0;i<plan.tasks.length;i++){
-        dayTasks.push({title:plan.tasks[i].title,duration:plan.tasks[i].duration||0,type:plan.tasks[i].fixed?'fixed':'free',status:plan.tasks[i].status||''});
-      }
+function dayRows(tasks, detail = false) {
+  const rows = el('span', 'day-rows');
+  if (!tasks.length) {
+    rows.textContent = 'Keine Aufgaben';
+    return rows;
+  }
+  for (const task of tasks) {
+    const done = task.status === 'done';
+    const row = el('span', 'week-task' + (done ? ' done' : ''));
+    const title = el('span');
+    title.textContent = task.title;
+    const duration = el('span', 'duration');
+    duration.textContent = task.duration + ' min';
+    if (done || task.fixed) {
+      const symbol = icon(done ? 'check_circle' : 'calendar_month');
+      symbol.setAttribute('aria-hidden', 'false');
+      symbol.setAttribute('aria-label', done ? 'Erledigt' : 'Fester Termin');
+      symbol.setAttribute('role', 'img');
+      row.append(symbol);
     }
-    if(dayTasks.length===0){
-      var empty=el('div','week-empty');
-      empty.textContent='Keine Aufgaben';
-      bodyEl.appendChild(empty);
-    }else{
-      for(var i=0;i<dayTasks.length;i++){
-        var t=dayTasks[i];
-        var taskEl=el('div','week-task week-task--'+t.type+(t.status==='done'?' week-task--done':''));
-        var titleSpan=document.createElement('span');
-        titleSpan.textContent=t.title;
-        titleSpan.style.flex='1';
-        taskEl.appendChild(titleSpan);
-        var dur=el('span','week-task__duration');
-        dur.textContent=t.duration+' min';
-        taskEl.appendChild(dur);
-        bodyEl.appendChild(taskEl);
-      }
-      var totalMin=dayTasks.reduce(function(s,t){return s+(t.duration||0);},0);
-      var summary=el('div');
-      summary.style.cssText='margin-top:var(--space-md);padding-top:var(--space-sm);border-top:var(--border-2) solid var(--border-color);font-weight:var(--font-bold);font-size:var(--text-sm);text-align:right;color:var(--text-secondary)';
-      summary.textContent=dayTasks.length+' Aufgaben  '+totalMin+' min gesamt';
-      bodyEl.appendChild(summary);
-    }
+    row.append(title, duration);
+    rows.append(row);
+  }
+  if (detail) {
+    const total = el('strong', 'day-total');
+    total.textContent = 'Gesamt · ' + tasks.reduce((sum, t) => sum + t.duration, 0) + ' min';
+    rows.append(total);
+  }
+  return rows;
+}
+
+function showDayModal(date, tasks) {
+  $('#day-modal-title').textContent = HomeRecurrence.formatGermanDate(date);
+  $('#day-modal-body').replaceChildren(dayRows(tasks, true));
+  showSheet('#day-modal-backdrop');
+}
+
+async function renderWeekOverview(offset = 0) {
+  const previous = weekOffset;
+  weekOffset = offset;
+  const R = HomeRecurrence;
+  const today = todayKey();
+  const dates = [-1, 0, 1].map((n) => R.addDaysKey(today, offset * 3 + n));
+  const plans = await getOrGeneratePlansForDates(dates);
+  if (weekOffset !== offset) return;
+  $('#week-prev').disabled = offset <= -10;
+  $('#week-next').disabled = offset >= 10;
+  const weeks = [...new Set(dates.map((date) => R.isoWeek(date).kw))];
+  const range = el('span');
+  range.textContent = R.formatGermanDate(dates[0]) + ' – ' + R.formatGermanDate(dates[2]);
+  $('#week-nav-label').replaceChildren('KW ' + weeks.join(' / '), range);
+  const rows = dates.map((date) => {
+    const tasks = plans.get(date)?.tasks || [];
+    const button = el('button', 'week-day' + (date === today ? ' week-day--today' : ''));
+    if (date === today) button.setAttribute('aria-current', 'date');
+    const header = el('span', 'section-line');
+    const name = el('strong');
+    name.textContent =
+      date === today
+        ? 'Heute'
+        : ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'][
+            R.weekdayIndexMonday0(date)
+          ];
+    header.append(name, R.formatGermanDate(date), icon('chevron_right'));
+    button.append(header, dayRows(tasks));
+    button.onclick = () => showDayModal(date, tasks);
+    return button;
   });
-
-  var previouslyFocused=document.activeElement;
-  b.classList.add('open');
-  b.setAttribute('aria-hidden','false');
-  m.classList.add('open');
-  m.setAttribute('aria-hidden','false');
-  var close=function(){
-    m.classList.remove('open');
-    m.setAttribute('aria-hidden','true');
-    b.classList.remove('open');
-    b.setAttribute('aria-hidden','true');
-    document.removeEventListener('keydown',onKeyDown);
-    if(previouslyFocused&&typeof previouslyFocused.focus==='function')previouslyFocused.focus();
-  };
-  var onKeyDown=function(e){
-    if(e.key==='Escape'){e.preventDefault();close();}
-  };
-  document.addEventListener('keydown',onKeyDown);
-  b.onclick=function(e){if(e.target===b)close();};
-  var closeBtn=$('#day-modal-close');
-  if(closeBtn)closeBtn.onclick=close;
+  const grid = $('#week-grid');
+  grid.replaceChildren(...rows);
+  if (previous !== offset && !reduceMotion())
+    grid.animate(
+      [
+        { opacity: 0, transform: 'translateX(' + (previous < offset ? 32 : -32) + 'px)' },
+        { opacity: 1, transform: 'none' }
+      ],
+      { duration: 280, easing: 'cubic-bezier(.16,1,.3,1)' }
+    );
+}
+function navigateWeek(delta) {
+  const offset = weekOffset + delta;
+  if (Math.abs(offset) <= 10) renderWeekOverview(offset).catch((error) => showToast(error.message));
 }
 
-async function renderWeekOverview(blockOffset){
-  if(typeof blockOffset!=='number')blockOffset=currentBlockOffset;
-  currentBlockOffset=blockOffset;
-
-  var container=document.getElementById('week-grid');
-  if(!container)return;
-  container.innerHTML='';
-
-  var today=todayKey();
-  var blockStart=window.HomeRecurrence?window.HomeRecurrence.addDaysKey(today,blockOffset*3-1):today;
-  var dayNames=['Mo','Di','Mi','Do','Fr','Sa','So'];
-
-  var dateKeys=[];
-  for(var i=0;i<3;i++){
-    dateKeys.push(window.HomeRecurrence?window.HomeRecurrence.addDaysKey(blockStart,i):blockStart);
+async function renderStats() {
+  const revision = HomeDB.revision();
+  if (statsRevision === revision) return;
+  const today = todayKey();
+  const [plans, streak] = await HomeDB.transaction(['dailyPlans', 'streaks'], 'readonly', (store, read) =>
+    Promise.all([
+      read(store('dailyPlans').getAll(IDBKeyRange.upperBound(today))),
+      read(store('streaks').get('daily'))
+    ])
+  );
+  const tasks = plans.find((plan) => plan.date === today)?.tasks || [];
+  const done = tasks.filter((task) => task.status === 'done').length;
+  const {
+    weekdayDistribution: weekdays,
+    difficultyDistribution: difficulty,
+    fixedVsFree: split,
+    timeOfDayDistribution: times
+  } = HomeStats.summarize(plans, today);
+  const container = $('#stats-container');
+  const summary = el('div', 'stats-summary');
+  for (const [value, label] of [
+    [done + ' / ' + tasks.length, 'Heute'],
+    [weekdays.total, 'Insgesamt'],
+    [streak?.count || 0, 'Tage in Serie']
+  ]) {
+    const entry = el('div');
+    const number = el('strong');
+    number.textContent = value;
+    entry.append(number, label);
+    summary.append(entry);
+  }
+  container.replaceChildren(summary);
+  statsRevision = revision;
+  if (!weekdays.total) {
+    const empty = el('div', 'empty');
+    const text = el('p');
+    text.textContent = 'Hier siehst du bald deine erledigten Aufgaben.';
+    const button = el('button', 'btn');
+    button.textContent = 'Zum Tagesplan';
+    button.onclick = () => window.__setActiveTab('plan');
+    empty.append(icon('bar_chart'), text, button);
+    container.append(empty);
+    return;
   }
 
-  var plansByDate=await getOrGeneratePlansForDates(dateKeys);
-
-  var prevBtn=$('#week-prev');
-  var nextBtn=$('#week-next');
-  var labelEl=$('#week-nav-label');
-  if(prevBtn)prevBtn.disabled=blockOffset<=-MAX_BLOCK_PAST;
-  if(nextBtn)nextBtn.disabled=blockOffset>=MAX_BLOCK_FUTURE;
-  if(labelEl){
-    var firstDate=dateKeys[0];
-    var lastDate=dateKeys[2];
-    var kwLabel=getKwLabel(firstDate,lastDate);
-    var range=formatDayRange(firstDate,lastDate);
-    labelEl.innerHTML=kwLabel+' <span>'+range+'</span>';
+  function chart(title) {
+    const section = el('section', 'stats-section');
+    const heading = el('h3');
+    heading.textContent = title;
+    section.append(heading);
+    container.append(section);
+    return section;
   }
-
-  var row=el('div','week-row');
-  for(var i=0;i<3;i++){
-    var dateKey=dateKeys[i];
-    var isToday=dateKey===today;
-    var dayEl=el('div','week-day'+(isToday?' week-day--today':''));
-
-    (function(dk){
-      dayEl.onclick=function(){showDayModal(dk);};
-    })(dateKey);
-
-    var header=el('div','week-day__header');
-    var name=el('div','week-day__name');
-    var jsDay=new Date(dateKey+'T12:00:00.000Z').getUTCDay();
-    var dwIndex=(jsDay+6)%7;
-    name.textContent=dayNames[dwIndex];
-    var dateText=el('div','week-day__date');
-    dateText.textContent=window.HomeRecurrence?window.HomeRecurrence.formatGermanDate(dateKey):dateKey;
-    header.append(name,dateText);
-
-    var tasksContainer=el('div','week-day__tasks');
-    var plan=plansByDate.get(dateKey);
-    var dayTasks=[];
-    if(plan&&plan.tasks){
-      for(var t=0;t<plan.tasks.length;t++){
-        dayTasks.push({title:plan.tasks[t].title,duration:plan.tasks[t].duration||0,type:plan.tasks[t].fixed?'fixed':'free',status:plan.tasks[t].status||''});
+  function bars(title, data, stacked = false) {
+    const section = chart(title);
+    const columns = el('div', 'bars');
+    for (const bar of data.bars) {
+      const column = el('div', 'bar');
+      if (bar.isCurrent) column.setAttribute('aria-current', 'date');
+      const value = el('strong');
+      value.textContent = bar.value;
+      const track = el('div', 'bar-track');
+      const fill = el('div', 'bar-fill');
+      fill.style.height = bar.pct + '%';
+      if (stacked) {
+        const fixed = el('div', 'bar-fixed');
+        fixed.style.height = (bar.fixed / (bar.total || 1)) * 100 + '%';
+        fill.append(fixed);
+        column.title = bar.fixed + ' fest, ' + bar.free + ' frei';
+        column.setAttribute('aria-label', bar.label + ', ' + column.title);
       }
+      track.append(fill);
+      column.append(value, track, stacked ? bar.label.slice(3) : bar.label);
+      columns.append(column);
     }
-    if(dayTasks.length===0){
-      var empty=el('div','week-empty');
-      empty.textContent='Keine Aufgaben';
-      tasksContainer.appendChild(empty);
-    }else{
-      var tasksToShow=dayTasks.slice(0,MAX_DISPLAY_TASKS);
-      for(var ti=0;ti<tasksToShow.length;ti++){
-        var t=tasksToShow[ti];
-        var taskEl=el('div','week-task week-task--'+t.type+(t.status==='done'?' week-task--done':''));
-        taskEl.textContent=t.title;
-        var dur=el('span','week-task__duration');
-        dur.textContent=t.duration+' min';
-        taskEl.appendChild(dur);
-        tasksContainer.appendChild(taskEl);
-      }
-      var remaining=dayTasks.length-MAX_DISPLAY_TASKS;
-      if(remaining>0){
-        var moreEl=el('div','week-more');
-        moreEl.textContent='+'+remaining+' mehr';
-        (function(dk){moreEl.onclick=function(e){e.stopPropagation();showDayModal(dk);};})(dateKey);
-        tasksContainer.appendChild(moreEl);
-      }
-    }
-
-    var taskCount=el('span','week-task-count');
-    taskCount.textContent=String(dayTasks.length);
-    header.appendChild(taskCount);
-    dayEl.append(header,tasksContainer);
-    row.appendChild(dayEl);
+    section.append(columns);
+    return section;
   }
-  container.appendChild(row);
+  bars('Nach Wochentag', weekdays);
+  const duration = chart('Nach Dauer');
+  const legend = el('div', 'legend');
+  const circle = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  circle.setAttribute('viewBox', '0 0 100 100');
+  circle.setAttribute('aria-hidden', 'true');
+  let offset = 0;
+  for (const segment of difficulty.segments) {
+    const row = el('div', 'section-line');
+    const dot = el('span', 'dot');
+    dot.style.backgroundColor = segment.color;
+    const percent = el('strong');
+    percent.textContent = segment.pct + ' %';
+    row.append(dot, segment.label, percent);
+    legend.append(row);
+    const ring = document.createElementNS(circle.namespaceURI, 'circle');
+    const size = (segment.value / difficulty.total) * 100;
+    for (const [attribute, value] of Object.entries({
+      cx: 50,
+      cy: 50,
+      r: 41,
+      pathLength: 100,
+      stroke: segment.color,
+      'stroke-dasharray': size + ' ' + (100 - size),
+      'stroke-dashoffset': -offset
+    }))
+      ring.setAttribute(attribute, value);
+    circle.append(ring);
+    offset += size;
+  }
+  const distribution = el('div', 'distribution');
+  distribution.append(circle, legend);
+  duration.append(distribution);
+  const types = bars('Letzte acht Kalenderwochen', split, true);
+  const caption = el('div', 'legend-line');
+  caption.append(el('span', 'dot'), split.totalFixed + ' fest', el('span', 'dot'), split.totalFree + ' frei');
+  types.append(caption);
+  bars('Nach Tageszeit', times);
 }
 
-function navigateWeek(delta){
-  var newOffset=currentBlockOffset+delta;
-  if(newOffset<-MAX_BLOCK_PAST||newOffset>MAX_BLOCK_FUTURE)return;
-  renderWeekOverview(newOffset);
-}
-
-function initWeekSwipe(gridEl){
-  var startX=0;
-  var deltaX=0;
-  var tracking=false;
-  gridEl.addEventListener('touchstart',function(e){
-    if(e.touches.length!==1)return;
-    startX=e.touches[0].clientX;
-    deltaX=0;
-    tracking=true;
-  },{passive:true});
-  gridEl.addEventListener('touchmove',function(e){
-    if(!tracking)return;
-    deltaX=e.touches[0].clientX-startX;
-  },{passive:true});
-  gridEl.addEventListener('touchend',function(){
-    if(!tracking)return;
-    if(deltaX<-50)navigateWeek(1);
-    else if(deltaX>50)navigateWeek(-1);
-    tracking=false;
-  });
-}
-async function start(){
+async function start() {
   window.__appReady = false;
   try {
+    await ensureDefaults();
+    const upgraded = await ensureDayRollover();
     initTabs();
     initActions();
-    await ensureDefaults();
-    await ensureDayRollover();
-    const currentVersion = window.APP_VERSION;
-    const lastVersionEntry = await HomeDB.settings.get('lastAppVersion');
-    const lastVersion = lastVersionEntry && lastVersionEntry.value ? lastVersionEntry.value : null;
-    if ((!lastVersion || lastVersion !== currentVersion) && window.HomeScheduler && typeof window.HomeScheduler.regenerateFuturePlans === 'function' && window.HomeRecurrence) {
-      const tomorrow = window.HomeRecurrence.addDaysKey(todayKey(), 1);
-      await window.HomeScheduler.regenerateFuturePlans(tomorrow);
-      await HomeDB.settings.put({ key: 'lastAppVersion', value: currentVersion });
-      try { await HomeDB.settings.del('migrated_plan_algo_v2'); } catch (e) { /* noop */ }
-    }
-    await window.__setActiveTab('plan');
-    await renderTasks();
-    await renderStats();
+    $('#settings-version').textContent = 'HomeOrganizer v' + window.APP_VERSION;
+    await window.__setActiveTab(localStorage.getItem('homeorganizer.tab') || 'plan');
     scheduleMidnightRefresh();
-    showTutorialIfNeeded();
-    const versionEl = document.getElementById('settings-version');
-    if (versionEl) versionEl.textContent = 'v' + (window.APP_VERSION || 'unknown');
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) checkDay();
+    });
+    window.addEventListener('pageshow', checkDay);
+    if (localStorage.getItem('onboardingSeen') !== '1') openTutorial();
+    else if (upgraded && $('#release-notes')?.dataset.version === window.APP_VERSION) showSheet('#release-notes');
     window.__appReady = true;
-  } catch (err) {
-    console.error('Initialization error:', err);
-    window.__appReady = true;
-    showToast('Fehler beim Laden: ' + (err.message || 'Unbekannter Fehler'));
-    // Fallback: try to show the plan at least
-    const container = document.getElementById('cards-container');
-    if (container) {
-      container.innerHTML = `<div class="card"><div class="card-title">Fehler</div><div class="card-meta">${err.message || 'Die App konnte nicht korrekt geladen werden.'}</div></div>`;
-    }
+  } catch (error) {
+    const message = el('p', 'empty');
+    message.textContent = 'Deine Daten konnten nicht geladen werden. ' + error.message;
+    const retry = el('button', 'btn');
+    retry.textContent = 'Erneut versuchen';
+    retry.onclick = () => location.reload();
+    $('#cards-container').replaceChildren(message, retry);
   }
 }
-document.addEventListener('DOMContentLoaded',start);
+document.addEventListener('DOMContentLoaded', start);

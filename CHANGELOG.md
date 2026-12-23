@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.1.0] - 2026-12-23
+
+### Erstellt
+- Der Tagesplan ist über Tasten, die Aufgabenliste und Wischgesten bedienbar.
+- Aufgaben haben einen eigenen Kalender und eine Vorschau für Wiederholungen.
+
+### Verändert
+- Räumliche Karten, eine Navigation mit Symbolen und ruhigere Seitenwechsel mit Unterstützung für reduzierte Bewegung.
+- Der Planer bevorzugt bei gleicher Nutzung Aufgaben, die in die verbleibende Zeit passen. Tägliche Termine wechseln sich ab.
+- Kurze Pläne und erledigte Aufgaben bleiben erhalten. Die Vorschau verschiebt keine Fälligkeiten mehr.
+- Start, Wochenplanung und Statistiken sind schneller. Der Verlauf berücksichtigt lokale Tage und Kalenderwochen.
+- Ein Import ersetzt die Daten erst, wenn die Sicherung vollständig gespeichert werden kann.
+
 ## [2.0.0] - 2026-08-11
 
 ### Erstellt
